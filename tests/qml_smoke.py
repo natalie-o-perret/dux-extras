@@ -89,7 +89,13 @@ def main():
         assert process.returncode == 0, "QML process failed"
         assert "PASS: QML" in output, "Smoke test did not finish"
         assert not any(
-            error in output for error in ("TypeError:", "ReferenceError:", "Unable to assign")
+            error in output
+            for error in (
+                "TypeError:",
+                "ReferenceError:",
+                "Unable to assign",
+                "Binding loop detected",
+            )
         )
         shutil.copy(harness / "preview.png", args.output)
 

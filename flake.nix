@@ -21,6 +21,7 @@
         ps.secretstorage
         ps.cryptography
         ps.protobuf
+        pkgs.yubikey-manager
       ]);
       # Swaps the plugin's `python3 -m <module>` default for a wrapper with Nix's Python and tools.
       helper = name: module: tools: ''

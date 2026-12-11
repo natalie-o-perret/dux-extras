@@ -43,6 +43,7 @@ FocusScope {
         if (store.request("export", {
             source: selected.source,
             sha256: selected.sha256,
+            slot: selected.slot,
             format,
             path: target,
             password: format === "p12" ? password.text : undefined
@@ -85,6 +86,14 @@ FocusScope {
         target: root.store
         function onCompleted(operation) {
             root.resetForm();
+        }
+        function onSourcesChanged() {
+            if (root.sourceFilter !== "all" && !root.store.sources.some(source => source.id === root.sourceFilter))
+                root.sourceFilter = "all";
+        }
+        function onCertificatesChanged() {
+            if (root.openId && !root.store.certificates.some(entry => entry.id === root.openId))
+                root.openId = "";
         }
     }
     // DMS's own browser sits above the popout, unlike portal dialogs, and borrows its keyboard while open.
@@ -170,7 +179,7 @@ FocusScope {
                                 anchors.fill: parent
                                 anchors.margins: Style.spacingS
                                 DIcon {
-                                    name: row.modelData.has_key ? "key" : "verified"
+                                    name: row.modelData.slot ? "usb" : row.modelData.has_key ? "key" : "verified"
                                     color: row.contentColor
                                 }
                                 ColumnLayout {
@@ -186,7 +195,7 @@ FocusScope {
                                     }
                                     StyledText {
                                         Layout.fillWidth: true
-                                        text: root.store.sourceLabel(row.modelData.source) + "  -  " + (row.expired ? "expired " : "until ") + new Date(row.modelData.not_after).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+                                        text: root.store.sourceLabel(row.modelData.source) + (row.modelData.slot ? " - slot " + row.modelData.slot : "") + "  -  " + (row.expired ? "expired " : "until ") + new Date(row.modelData.not_after).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
                                         textFormat: Text.PlainText
                                         elide: Text.ElideRight
                                         wrapMode: Text.NoWrap
@@ -239,7 +248,7 @@ FocusScope {
                             }
                         }
                         Repeater {
-                            model: root.selected ? [["Store", root.store.sourceLabel(root.selected.source)], ["Subject", root.selected.subject], ["Issuer", root.selected.issuer], ["Valid", new Date(root.selected.not_before).toLocaleDateString(Qt.locale(), Locale.ShortFormat) + " - " + new Date(root.selected.not_after).toLocaleDateString(Qt.locale(), Locale.ShortFormat)], ["SHA-256", root.selected.sha256], ["Private key", root.selected.has_key ? "Available" : "Not available"]] : []
+                            model: root.selected ? [["Store", root.store.sourceLabel(root.selected.source)], ...(root.selected.slot ? [["PIV slot", root.selected.slot]] : []), ["Subject", root.selected.subject], ["Issuer", root.selected.issuer], ["Valid", new Date(root.selected.not_before).toLocaleDateString(Qt.locale(), Locale.ShortFormat) + " - " + new Date(root.selected.not_after).toLocaleDateString(Qt.locale(), Locale.ShortFormat)], ["SHA-256", root.selected.sha256], ["Private key", root.selected.key_status]] : []
                             delegate: ColumnLayout {
                                 id: field
                                 required property var modelData
@@ -267,30 +276,33 @@ FocusScope {
                         }
                         StyledText {
                             Layout.fillWidth: true
-                            visible: root.selected?.has_key ?? false
+                            visible: root.selected?.can_export_key ?? false
                             text: "The private key leaves its store only inside an encrypted .p12 file, protected by your passphrase."
                             wrapMode: Text.Wrap
                             color: Style.surfaceVariantText
                         }
                         DTextField {
                             id: password
+                            objectName: "certificatePassword"
                             Layout.fillWidth: true
-                            visible: root.selected?.has_key ?? false
+                            visible: root.selected?.can_export_key ?? false
                             labelText: "Passphrase (at least 12 characters)"
                             echoMode: TextInput.Password
                             maximumLength: 1024
                         }
                         DTextField {
                             id: confirmation
+                            objectName: "certificateConfirmation"
                             Layout.fillWidth: true
-                            visible: root.selected?.has_key ?? false
+                            visible: root.selected?.can_export_key ?? false
                             labelText: "Repeat passphrase"
                             echoMode: TextInput.Password
                             maximumLength: 1024
                         }
                         DButton {
                             Layout.fillWidth: true
-                            visible: root.selected?.has_key ?? false
+                            objectName: "certificateKeyExport"
+                            visible: root.selected?.can_export_key ?? false
                             text: "Export with private key (.p12)..."
                             iconName: "key"
                             enabled: password.text.length >= 12 && password.text === confirmation.text
@@ -303,7 +315,7 @@ FocusScope {
         StyledText {
             Layout.fillWidth: true
             Layout.minimumHeight: implicitHeight
-            text: root.store.error || root.store.status || "Read-only view of system, browser and file certificates."
+            text: root.store.error || root.store.discoveryError || root.store.status || "Read-only view of system, browser, file and YubiKey PIV certificates."
             textFormat: Text.PlainText
             color: root.store.error ? Style.error : Style.surfaceVariantText
             wrapMode: Text.Wrap
