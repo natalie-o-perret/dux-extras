@@ -70,6 +70,21 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
     pixmap.write_text('/* XPM */\nstatic char *icon[] = {\n"2 2 1 1",\n"x c #e91e63",\n"xx",\n"xx"};\n')
     bitmap = root / "icon.xbm"
     bitmap.write_text('#define icon_width 8\n#define icon_height 2\nstatic unsigned char icon_bits[] = {0x55, 0xaa};\n')
+    clipboard_source = root / "clipboard source.png"
+    png(clipboard_source, 64, 48)
+    fakebin = root / "fakebin"
+    fakebin.mkdir()
+    # Lists JPEG before PNG to check the PNG preference, and serves only the PNG.
+    (fakebin / "wl-paste").write_text(
+        '#!/bin/sh\n'
+        'if [ -n "${FAKE_CLIPBOARD_EMPTY-}" ]; then echo text/plain; exit 0; fi\n'
+        'case "$*" in\n'
+        '  --list-types) printf "text/plain\\nimage/jpeg\\nimage/png\\n" ;;\n'
+        '  "--no-newline --type image/png") cat "$FAKE_CLIPBOARD_IMAGE" ;;\n'
+        '  *) exit 1 ;;\n'
+        'esac\n'
+    )
+    (fakebin / "wl-paste").chmod(0o755)
     original = {p: hashlib.sha256(p.read_bytes()).digest() for p in root.rglob("*") if p.is_file()}
 
     runtime = root / "runtime"
@@ -84,6 +99,8 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
         "QT_QUICK_BACKEND": "software",
         "QT_LOGGING_RULES": "qml.debug=true;qml.info=true",
         "QS_DISABLE_CRASH_HANDLER": "1",
+        "PATH": str(fakebin) + os.pathsep + os.environ["PATH"],
+        "FAKE_CLIPBOARD_IMAGE": str(clipboard_source),
         "TEST_FIRST": str(first),
         "TEST_SECOND": str(second),
         "TEST_BROKEN": str(broken),
@@ -97,7 +114,18 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
         "TEST_SINGLE": str(single_image),
         "TEST_MANY": str(many),
     }
-    for arguments, expected in [(["--help"], 0), (["--unknown"], 2), ([str(root / "absent")], 1), ([str(first), str(second)], 2)]:
+    clipboard_folder = runtime / "dux-images/clipboard"
+    paste = package / "share/dux-images/paste-clipboard"
+    result = subprocess.run([str(paste)], env={**env, "FAKE_CLIPBOARD_EMPTY": "1"}, capture_output=True, text=True, timeout=5)
+    assert result.returncode == 1 and "No image" in result.stderr, (result.stdout, result.stderr)
+    result = subprocess.run([str(paste)], env=env, capture_output=True, text=True, timeout=5)
+    pasted = Path(result.stdout.strip())
+    assert result.returncode == 0 and pasted.parent == clipboard_folder and pasted.suffix == ".png", (result.stdout, result.stderr)
+    assert pasted.read_bytes() == clipboard_source.read_bytes()
+    assert clipboard_folder.stat().st_mode & 0o777 == 0o700 and clipboard_folder.parent.stat().st_mode & 0o777 == 0o700
+    print("Clipboard paste checks passed")
+
+    for arguments, expected in [(["--help"], 0), (["--unknown"], 2), ([str(root / "absent")], 1), ([str(first), str(second)], 2), (["--clipboard", str(first)], 2)]:
         result = subprocess.run([str(app), *arguments], env=env, capture_output=True, text=True, timeout=5)
         assert result.returncode == expected, (arguments, result.stdout, result.stderr)
 
@@ -123,7 +151,7 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
         print(f"QML integration checks passed at {scale}x display scaling")
 
     write_theme()
-    for target, variable in ((first, "DIMAGES_FILE"), (images, "DIMAGES_FOLDER"), (empty, "DIMAGES_FOLDER"), (None, "DIMAGES_FILE")):
+    for target, variable in ((first, "DIMAGES_FILE"), (images, "DIMAGES_FOLDER"), (empty, "DIMAGES_FOLDER"), (None, "DIMAGES_FILE"), ("--clipboard", "DIMAGES_FILE")):
         arguments = [str(app)] + ([str(target)] if target is not None else [])
         process = subprocess.Popen(arguments, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         logs = ""
@@ -131,6 +159,13 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline and process.poll() is None:
                 environment = (Path("/proc") / str(process.pid) / "environ").read_bytes().split(b"\0")
+                if target == "--clipboard":
+                    # The launcher saves the clipboard image first, then opens that file.
+                    prefix = os.fsencode(variable + "=" + str(clipboard_folder) + "/clipboard-")
+                    if any(entry.startswith(prefix) and entry.endswith(b".png") for entry in environment):
+                        break
+                    time.sleep(0.02)
+                    continue
                 value = str(target.resolve()) if target is not None else ""
                 if os.fsencode(variable + "=" + value) in environment:
                     break

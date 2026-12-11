@@ -5,6 +5,7 @@ import QtQuick.Dialogs
 import QtCore
 import Qt.labs.folderlistmodel
 import Quickshell
+import Quickshell.Io
 import qs.DCommon.Common
 import qs.DCommon.Widgets
 import qs.DCommon.FileBrowser
@@ -18,6 +19,7 @@ FloatingWindow {
     property bool fitMode: true
     property real manualZoom: 1
     property int quarterTurns: 0
+    property string pasteError: ""
     readonly property bool loaded: image.status === Image.Ready
     readonly property bool failed: image.status === Image.Error
     readonly property bool dialogOpen: picker.visible || folderPicker.visible
@@ -43,6 +45,7 @@ FloatingWindow {
     visible: true
 
     onFilePathChanged: {
+        pasteError = "";
         fitMode = true;
         manualZoom = 1;
         quarterTurns = 0;
@@ -76,6 +79,13 @@ FloatingWindow {
         selectFirstPending = true;
         Qt.callLater(selectFirstImage);
         return true;
+    }
+
+    function pasteClipboard() {
+        if (paster.running)
+            return;
+        pasteError = "";
+        paster.running = true;
     }
 
     function selectFirstImage() {
@@ -153,6 +163,23 @@ FloatingWindow {
         onAccepted: viewer.openUrl(selectedFile)
     }
 
+    // The script saves the clipboard image to a private session folder and prints its path.
+    Process {
+        id: paster
+        command: [FilePaths.fromUrl(Qt.resolvedUrl("paste-clipboard"))]
+        stdout: StdioCollector {
+            id: pastedPath
+        }
+        stderr: StdioCollector {
+            id: pasteMessage
+        }
+        onExited: exitCode => {
+            if (exitCode === 0 && viewer.openUrl(FilePaths.toFileUrl(pastedPath.text.trim())))
+                return;
+            viewer.pasteError = pasteMessage.text.trim() || "Could not read the clipboard image";
+        }
+    }
+
     FolderDialog {
         id: folderPicker
         parentWindow: viewport.Window.window
@@ -189,6 +216,12 @@ FloatingWindow {
                 iconName: "folder_open"
                 tooltipText: "Open folder (Ctrl+Shift+O)"
                 onClicked: folderPicker.open()
+            }
+            DIconButton {
+                iconName: "content_paste"
+                tooltipText: "Paste image from the clipboard (Ctrl+V)"
+                enabled: !paster.running
+                onClicked: viewer.pasteClipboard()
             }
             DIconButton {
                 iconName: "navigate_before"
@@ -432,8 +465,8 @@ FloatingWindow {
             Layout.fillWidth: true
             Layout.margins: Style.spacingM
             font.pixelSize: Style.fontSizeSmall
-            color: Style.surfaceTextMedium
-            text: viewer.loaded ? viewer.pixelWidth + " x " + viewer.pixelHeight + " px" + (viewer.currentIndex >= 0 ? "   |   " + (viewer.currentIndex + 1) + " / " + viewer.imageCount : "") + "   |   Scroll to zoom, drag to pan" : "F: fit   |   1: actual pixels   |   R: rotate   |   F11: fullscreen"
+            color: viewer.pasteError ? Style.error : Style.surfaceTextMedium
+            text: viewer.pasteError ? viewer.pasteError : viewer.loaded ? viewer.pixelWidth + " x " + viewer.pixelHeight + " px" + (viewer.currentIndex >= 0 ? "   |   " + (viewer.currentIndex + 1) + " / " + viewer.imageCount : "") + "   |   Scroll to zoom, drag to pan" : "F: fit   |   1: actual pixels   |   R: rotate   |   F11: fullscreen"
             Accessible.name: text
         }
     }
@@ -445,6 +478,7 @@ FloatingWindow {
 
     Shortcut { sequence: "Ctrl+O"; enabled: !viewer.dialogOpen; onActivated: picker.open() }
     Shortcut { sequence: "Ctrl+Shift+O"; enabled: !viewer.dialogOpen; onActivated: folderPicker.open() }
+    Shortcut { sequence: "Ctrl+V"; enabled: !viewer.dialogOpen; onActivated: viewer.pasteClipboard() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
     Shortcut { sequences: ["Left", "PgUp"]; enabled: !viewer.dialogOpen; onActivated: viewer.step(-1) }
     Shortcut { sequences: ["Right", "PgDown"]; enabled: !viewer.dialogOpen; onActivated: viewer.step(1) }

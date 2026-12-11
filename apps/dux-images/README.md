@@ -10,6 +10,7 @@ Images always browses a folder. Opening a file selects it in its containing fold
 | --- | --- |
 | Open image | Ctrl+O |
 | Open folder | Ctrl+Shift+O |
+| Paste image from the clipboard | Ctrl+V |
 | Previous / next | Left / Right |
 | Zoom | Mouse wheel or Ctrl++ / Ctrl+- |
 | Pan | Drag, or two-finger scroll |
@@ -19,6 +20,8 @@ Images always browses a folder. Opening a file selects it in its containing fold
 | Fullscreen | F11 |
 | Leave fullscreen / close | Escape |
 
+Pasting saves the clipboard image to a private folder, `$XDG_RUNTIME_DIR/dux-images/clipboard`, and opens it there. Earlier pastes stay one arrow key away until you log out. `dimages --clipboard` does the same from a terminal or a compositor shortcut.
+
 Rotation only changes the view. Files are never saved, deleted or modified. At 100%, one image pixel occupies one physical screen pixel, including on fractional-scale displays.
 
 This first version displays still images, including the first frame of GIFs. RAW/HEIC, image editing and tiled decoding are out of scope. Qt's 128 MiB decoded-image allocation limit protects against oversized images.
@@ -27,7 +30,7 @@ The package runs the checks in `tests/check.py` during its Nix build, including 
 
 ## Run without Nix
 
-You need Quickshell and the Qt 6 image formats and SVG plugins. Images uses the
+You need Quickshell, the Qt 6 image formats and SVG plugins, and `wl-clipboard` to paste. Images uses the
 shared Dux components from `dux-qml-common`:
 
 ```sh

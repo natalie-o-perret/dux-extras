@@ -3,8 +3,16 @@ set -euo pipefail
 
 case "${1-}" in
   -h|--help)
-    printf 'Usage: dimages [--] [IMAGE|FOLDER]\nView an image or browse the images in a folder. Images are never modified.\n'
+    printf 'Usage: dimages [--clipboard | [--] [IMAGE|FOLDER]]\nView an image or browse the images in a folder. Images are never modified.\n--clipboard opens the image in the clipboard.\n'
     exit 0
+    ;;
+  --clipboard)
+    if (( $# > 1 )); then
+      printf 'Use --clipboard alone\n' >&2
+      exit 2
+    fi
+    file=$(@paste@) || exit 1
+    set -- "$file"
     ;;
   --) shift ;;
   -*) printf 'Unknown option: %s\n' "$1" >&2; exit 2 ;;

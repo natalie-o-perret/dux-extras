@@ -266,6 +266,13 @@ ShellRoot {
                     if (!viewer.loaded || viewer.currentIndex < 0)
                         return;
                     test.check(viewer.pixelWidth === 8 && viewer.pixelHeight === 2, "XBM decoding and folder navigation");
+                    viewer.pasteClipboard();
+                    test.phase++;
+                    break;
+                case 23:
+                    if (!viewer.loaded || !viewer.filePath.startsWith(Quickshell.env("XDG_RUNTIME_DIR") + "/dux-images/clipboard/"))
+                        return;
+                    test.check(viewer.pixelWidth === 64 && viewer.pixelHeight === 48 && viewer.pasteError === "", "Ctrl+V opens the clipboard image");
                     console.log("DUX_IMAGES_TEST_PASS");
                     Qt.quit();
                 }

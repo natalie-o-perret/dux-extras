@@ -4,6 +4,8 @@
   makeWrapper,
   bash,
   coreutils,
+  gnugrep,
+  wl-clipboard,
   python3,
   quickshell,
   qt6,
@@ -26,12 +28,24 @@ stdenvNoCC.mkDerivation {
     ln -s ${dcommon}/DCommon "$qml/DCommon"
     cp tests/shell.qml "$qml/tests.qml"
     install -m755 dimages "$out/bin/dimages"
+    install -m755 paste-clipboard "$qml/paste-clipboard"
+    substituteInPlace "$qml/paste-clipboard" \
+      --replace-fail '#!/usr/bin/env bash' '#!${bash}/bin/bash'
     substituteInPlace "$out/bin/dimages" \
       --replace-fail '@bash@' '${bash}/bin/bash' \
       --replace-fail '@realpath@' '${coreutils}/bin/realpath' \
       --replace-fail '@quickshell@' '${quickshell}/bin/quickshell' \
-      --replace-fail '@qml@' "$qml"
+      --replace-fail '@qml@' "$qml" \
+      --replace-fail '@paste@' "$qml/paste-clipboard"
+    # Suffix, not prefix: a wl-paste already on PATH wins, which also lets the checks use a fake one.
     wrapProgram "$out/bin/dimages" \
+      --suffix PATH : ${
+        lib.makeBinPath [
+          wl-clipboard
+          coreutils
+          gnugrep
+        ]
+      } \
       --prefix QT_PLUGIN_PATH : '${
         lib.makeSearchPath qt6.qtbase.qtPluginPrefix [
           qt6.qtimageformats

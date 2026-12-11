@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Save the clipboard image in a private session folder and print its path.
+# Images browses that folder, so earlier pastes stay one arrow key away until logout.
+set -euo pipefail
+
+types=$(wl-paste --list-types 2>/dev/null || true)
+type=$(grep -m1 -x 'image/png' <<<"$types" || grep -m1 -E -x 'image/(jpeg|gif|webp|bmp|tiff|svg\+xml)' <<<"$types" || true)
+if [[ -z "$type" ]]; then
+  printf 'No image in the clipboard\n' >&2
+  exit 1
+fi
+
+dir="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}/dux-images/clipboard"
+mkdir -p "$dir"
+chmod 700 "${dir%/clipboard}" "$dir"
+extension=${type#image/}
+file=$(mktemp --suffix=".${extension%+xml}" "$dir/clipboard-$(date +%Y%m%d-%H%M%S)-XXXXXX")
+if ! wl-paste --no-newline --type "$type" >"$file" || [[ ! -s "$file" ]]; then
+  rm -f -- "$file"
+  printf 'Could not read the clipboard image\n' >&2
+  exit 1
+fi
+printf '%s\n' "$file"
