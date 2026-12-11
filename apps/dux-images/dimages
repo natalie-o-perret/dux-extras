@@ -3,7 +3,7 @@ set -euo pipefail
 
 case "${1-}" in
   -h|--help)
-    printf 'Usage: dimages [--clipboard | [--] [IMAGE|FOLDER]]\nView an image or browse the images in a folder. Images are never modified.\n--clipboard opens the image in the clipboard.\n'
+    printf 'Usage: dimages [--clipboard | [--] [IMAGE|FOLDER]]\nView, edit and export images. Originals are never overwritten.\n--clipboard opens the image in the clipboard.\n'
     exit 0
     ;;
   --clipboard)

@@ -11,6 +11,8 @@ import tempfile
 import time
 import zlib
 
+from PIL import Image, ImageChops, ImageStat
+
 
 def png(path, width, height):
     def chunk(kind, data):
@@ -70,6 +72,26 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
     pixmap.write_text('/* XPM */\nstatic char *icon[] = {\n"2 2 1 1",\n"x c #e91e63",\n"xx",\n"xx"};\n')
     bitmap = root / "icon.xbm"
     bitmap.write_text('#define icon_width 8\n#define icon_height 2\nstatic unsigned char icon_bits[] = {0x55, 0xaa};\n')
+    edit_source = root / "edit source.png"
+    pixels = Image.new("RGB", (120, 80))
+    pixels.putdata([(30 + x, 20 + y, 50 + (x + y) // 2) for y in range(80) for x in range(120)])
+    pixels.save(edit_source)
+    alpha_source = root / "alpha.png"
+    alpha = Image.new("RGBA", (17, 11))
+    alpha.putdata([(60, 120, 180, x * 15) for y in range(11) for x in range(17)])
+    alpha.save(alpha_source)
+    too_wide = root / "wide.png"
+    png(too_wide, 9000, 1)
+    oversized = root / "oversized.png"
+    Image.new("RGB", (10000, 4000)).save(oversized)
+    trash_sources = {}
+    for scale in ("1", "1.5"):
+        trash_folder = root / f"trash source {scale}"
+        trash_folder.mkdir()
+        trash_sources[scale] = trash_folder / "01 trash #% ü.png"
+        png(trash_sources[scale], 40, 30)
+        png(trash_folder / "02 keep.png", 50, 20)
+        (root / f"exports-{scale}").mkdir()
     clipboard_source = root / "clipboard source.png"
     png(clipboard_source, 64, 48)
     fakebin = root / "fakebin"
@@ -95,8 +117,9 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
         "XDG_CACHE_HOME": str(root / "cache"),
         "XDG_CONFIG_HOME": str(root / "config"),
         "XDG_RUNTIME_DIR": str(runtime),
-        "QT_QPA_PLATFORM": "offscreen",
-        "QT_QUICK_BACKEND": "software",
+        "QT_QPA_PLATFORM": "xcb",
+        "QT_QUICK_BACKEND": "rhi",
+        "QSG_RHI_BACKEND": "opengl",
         "QT_LOGGING_RULES": "qml.debug=true;qml.info=true",
         "QS_DISABLE_CRASH_HANDLER": "1",
         "PATH": str(fakebin) + os.pathsep + os.environ["PATH"],
@@ -113,6 +136,10 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
         "TEST_EMPTY_FOLDER": str(empty),
         "TEST_SINGLE": str(single_image),
         "TEST_MANY": str(many),
+        "TEST_EDIT": str(edit_source),
+        "TEST_ALPHA": str(alpha_source),
+        "TEST_WIDE": str(too_wide),
+        "TEST_OVERSIZED": str(oversized),
     }
     clipboard_folder = runtime / "dux-images/clipboard"
     paste = package / "share/dux-images/paste-clipboard"
@@ -143,12 +170,75 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
         write_theme()
         result = subprocess.run(
             [quickshell, "--no-color", "-p", str(package / "share/dux-images/tests.qml")],
-            env={**env, "QT_SCALE_FACTOR": scale}, capture_output=True, text=True, timeout=25,
+            env={**env, "QT_SCALE_FACTOR": scale, "XDG_DATA_HOME": str(root / f"data-{scale}"),
+                 "TEST_EXPORT_DIR": str(root / f"exports-{scale}"), "TEST_TRASH": str(trash_sources[scale])},
+            capture_output=True, text=True, timeout=40,
         )
         output = result.stdout + result.stderr
         assert result.returncode == 0 and "DUX_IMAGES_TEST_PASS" in output and "DUX_IMAGES_TEST_FAIL" not in output, output
         assert not any(error in output for error in ("TypeError:", "ReferenceError:", "Binding loop", "Unable to assign", "Cannot assign")), output
         print(f"QML integration checks passed at {scale}x display scaling")
+        exports = root / f"exports-{scale}"
+        with Image.open(exports / "baseline.png") as baseline:
+            assert baseline.format == "PNG" and baseline.size == pixels.size
+            assert ImageChops.difference(baseline.convert("RGB"), pixels).getbbox() is None
+        edited = pixels.crop((10, 15, 90, 55)).transpose(Image.Transpose.ROTATE_270)
+        expected = Image.new("RGB", edited.size)
+        adjusted = []
+        for r, g, b in edited.get_flattened_data():
+            colour = [r / 255 + 0.1, g / 255 + 0.05, b / 255 - 0.1]
+            grey = sum(c * weight for c, weight in zip(colour, (0.2126, 0.7152, 0.0722)))
+            colour = [(grey + (c - grey) * 0.7 - 0.5) * 1.1 + 0.5 + 0.2 for c in colour]
+            adjusted.append(tuple(round(max(0, min(1, c)) * 255) for c in colour))
+        expected.putdata(adjusted)
+        for extension, format_name in (("png", "PNG"), ("jpeg", "JPEG"), ("webp", "WEBP"), ("tiff", "TIFF"), ("bmp", "BMP")):
+            with Image.open(exports / f"edited.{extension}") as output_image:
+                assert output_image.format == format_name and output_image.size == (40, 80)
+                rgb = output_image.convert("RGB")
+                difference = ImageStat.Stat(ImageChops.difference(rgb, expected))
+                assert max(difference.mean) < (3 if extension in ("jpeg", "webp") else 1), (extension, difference.mean)
+                assert sum(ImageStat.Stat(rgb).mean) > sum(ImageStat.Stat(edited).mean)
+        with Image.open(exports / "preview.png") as preview, Image.open(exports / "edited.png") as exported:
+            # The visible preview grab has Qt's DPR multiplication too.
+            preview = preview.resize(exported.size, Image.Resampling.NEAREST)
+            assert max(ImageStat.Stat(ImageChops.difference(preview.convert("RGB"), exported.convert("RGB"))).mean) < 1, "Export must match the preview"
+        for extension in ("jpeg", "webp"):
+            assert (exports / f"low-quality.{extension}").read_bytes() != (exports / f"edited.{extension}").read_bytes()
+        assert not trash_sources[scale].exists()
+        trashed = root / f"data-{scale}/Trash/files" / trash_sources[scale].name
+        assert hashlib.sha256(trashed.read_bytes()).digest() == original[trash_sources[scale]]
+        assert list((root / f"data-{scale}/Trash/info").glob("*.trashinfo"))
+        print(f"Export format, dimensions, pixels, preview parity, quality and trash checks passed at {scale}x")
+        for name, box in (("odd", (7, 11, 20, 20)), ("tiny", (7, 11, 8, 12))):
+            with Image.open(exports / f"{name}.png") as image:
+                assert image.size == (box[2] - box[0], box[3] - box[1])
+                assert ImageChops.difference(image.convert("RGB"), pixels.crop(box)).getbbox() is None, name
+        with Image.open(exports / "alpha.png") as image:
+            assert image.size == alpha.size and image.getchannel("A").tobytes() == alpha.getchannel("A").tobytes()
+        white = Image.new("RGB", alpha.size, "white")
+        white.paste(alpha, mask=alpha.getchannel("A"))
+        for extension in ("bmp", "jpeg"):
+            with Image.open(exports / f"alpha.{extension}") as image:
+                assert image.size == alpha.size
+                assert max(ImageStat.Stat(ImageChops.difference(image.convert("RGB"), white)).mean) < (2 if extension == "jpeg" else 1)
+
+    # Create the destination only after the helper's preflight to exercise the publication race.
+    helper = package / "share/dux-images/export-image"
+    destination = root / "racing export.png"
+    process = subprocess.Popen([str(helper), str(destination), "png", "90", "120", "80"], env=env,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    render_path = Path(process.stdout.readline().strip())
+    render_path.write_bytes(edit_source.read_bytes())
+    destination.write_bytes(b"existing file wins")
+    stdout, stderr = process.communicate("save\n", timeout=5)
+    assert process.returncode == 1 and "overwrite" in stderr, (stdout, stderr)
+    assert destination.read_bytes() == b"existing file wins" and not render_path.exists()
+    link = root / "original symlink.png"
+    link.symlink_to(edit_source)
+    result = subprocess.run([str(helper), str(link), "png", "90", "120", "80"], env=env, capture_output=True, text=True, timeout=5)
+    assert result.returncode == 1 and "overwrite" in result.stderr
+    assert not list(root.rglob(".dux-images-*")), "Export temporary files were not cleaned up"
+    print("Atomic overwrite-race and symlink refusal checks passed")
 
     write_theme()
     for target, variable in ((first, "DIMAGES_FILE"), (images, "DIMAGES_FOLDER"), (empty, "DIMAGES_FOLDER"), (None, "DIMAGES_FILE"), ("--clipboard", "DIMAGES_FILE")):
@@ -190,5 +280,7 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
                 process.communicate()
 
     for path, digest in original.items():
+        if path in trash_sources.values():
+            continue
         assert hashlib.sha256(path.read_bytes()).digest() == digest, f"Image modified: {path}"
     print("CLI validation, filename handling and read-only checks passed")
