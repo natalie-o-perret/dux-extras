@@ -20,15 +20,47 @@ FloatingWindow {
     property real manualZoom: 1
     property int quarterTurns: 0
     property string pasteError: ""
+    property bool editing: false
+    property bool cropping: false
+    property real brightness: 0
+    property real contrast: 0
+    property real saturation: 0
+    property real temperature: 0
+    property real tint: 0
+    property rect crop: Qt.rect(0, 0, 1, 1)
+    property string cropRatio: "Free"
+    property string exportFormat: "png"
+    property int exportQuality: 90
+    property string exportPath: ""
+    property string editError: ""
+    property string exportMessage: ""
+    property bool exporting: false
+    property bool renderingExport: false
+    property bool trashing: false
+    property bool exportDialogOpen: false
+    property string trashPath: ""
+    property string trashNext: ""
+    property string exportedState: ""
+    readonly property bool busy: exporting || trashing
+    readonly property vector4d adjustments: Qt.vector4d(brightness, contrast, saturation, temperature)
+    readonly property string editState: JSON.stringify([brightness, contrast, saturation, temperature, tint, quarterTurns, crop.x, crop.y, crop.width, crop.height])
+    readonly property bool hasEdits: brightness !== 0 || contrast !== 0 || saturation !== 0 || temperature !== 0 || tint !== 0 || quarterTurns !== 0 || crop.x !== 0 || crop.y !== 0 || crop.width !== 1 || crop.height !== 1
+    readonly property bool unexportedEdits: hasEdits && editState !== exportedState
+    readonly property rect cropPixels: Qt.rect(Math.round(crop.x * rotatedWidth), Math.round(crop.y * rotatedHeight), Math.max(1, Math.round(crop.width * rotatedWidth)), Math.max(1, Math.round(crop.height * rotatedHeight)))
+    readonly property real aspectRatio: cropRatio === "Original" ? rotatedWidth / Math.max(1, rotatedHeight) : cropRatio === "1:1" ? 1 : cropRatio === "4:3" ? 4 / 3 : cropRatio === "16:9" ? 16 / 9 : 0
+    readonly property real viewWidth: cropping ? rotatedWidth : cropPixels.width
+    readonly property real viewHeight: cropping ? rotatedHeight : cropPixels.height
+    readonly property bool flattenExport: exportFormat === "jpeg" || exportFormat === "bmp"
+    readonly property bool rendererFailed: editedPreview.status === ShaderEffect.Error || exportRender.GraphicsInfo.api === GraphicsInfo.Software
     readonly property bool loaded: image.status === Image.Ready
     readonly property bool failed: image.status === Image.Error
-    readonly property bool dialogOpen: picker.visible || folderPicker.visible
+    readonly property bool dialogOpen: picker.visible || folderPicker.visible || exportPicker.visible || exportDialogOpen || trashPath !== "" || busy
     // SVG and @2x implicit sizes are logical. Zoom needs the actual source pixels.
     readonly property real pixelWidth: Math.max(0, image.sourceSize.width)
     readonly property real pixelHeight: Math.max(0, image.sourceSize.height)
     readonly property real rotatedWidth: quarterTurns % 2 ? pixelHeight : pixelWidth
     readonly property real rotatedHeight: quarterTurns % 2 ? pixelWidth : pixelHeight
-    readonly property real fitZoom: loaded ? Math.min(1, viewport.width * devicePixelRatio / rotatedWidth, viewport.height * devicePixelRatio / rotatedHeight) : 1
+    readonly property real fitZoom: loaded ? Math.min(1, viewport.width * devicePixelRatio / viewWidth, viewport.height * devicePixelRatio / viewHeight) : 1
     readonly property real zoomFactor: fitMode ? fitZoom : manualZoom
     readonly property int imageCount: folder.count
     readonly property bool emptyFolder: folderPath !== "" && !filePath && folder.status === FolderListModel.Ready && folder.count === 0
@@ -37,7 +69,7 @@ FloatingWindow {
     readonly property bool thumbnailsVisible: folder.status === FolderListModel.Ready && imageCount > 1 && FilePaths.parentOf(folder.get(0, "filePath")) === folderPath
     readonly property var imageFilters: ["*.bmp", "*.gif", "*.ico", "*.jpeg", "*.jpg", "*.png", "*.svg", "*.svgz", "*.tif", "*.tiff", "*.webp", "*.xbm", "*.xpm"]
 
-    title: folderPath ? displayName + " - Images" : displayName
+    title: (folderPath ? displayName + " - Images" : displayName) + (unexportedEdits ? " *" : "")
     implicitWidth: 1000
     implicitHeight: 720
     minimumSize: Qt.size(620, 360)
@@ -49,8 +81,17 @@ FloatingWindow {
         fitMode = true;
         manualZoom = 1;
         quarterTurns = 0;
+        resetAdjustments();
+        crop = Qt.rect(0, 0, 1, 1);
+        cropRatio = "Free";
+        cropping = false;
+        exportedState = "";
+        editError = rendererFailed ? "Editing and export require a working shader-capable graphics backend (OpenGL or Vulkan)." : "";
+        exportMessage = "";
     }
     onFolderPathChanged: Qt.callLater(syncDirectory)
+    onEditStateChanged: exportMessage = ""
+    onRendererFailedChanged: if (rendererFailed) editError = "Editing and export require a working shader-capable graphics backend (OpenGL or Vulkan)."
     Component.onCompleted: syncDirectory()
 
     function syncDirectory() {
@@ -60,6 +101,7 @@ FloatingWindow {
     }
 
     function openUrl(url) {
+        if (busy) return false;
         const path = FilePaths.fromUrl(url);
         if (!path.startsWith("/"))
             return false;
@@ -70,6 +112,7 @@ FloatingWindow {
     }
 
     function openFolder(url) {
+        if (busy) return false;
         const path = FilePaths.fromUrl(url);
         if (!path.startsWith("/"))
             return false;
@@ -82,7 +125,7 @@ FloatingWindow {
     }
 
     function pasteClipboard() {
-        if (paster.running)
+        if (paster.running || busy)
             return;
         pasteError = "";
         paster.running = true;
@@ -95,6 +138,7 @@ FloatingWindow {
     }
 
     function selectImage(index) {
+        if (busy) return;
         if (!Number.isInteger(index) || index < 0 || index >= folder.count)
             return;
         const path = folder.get(index, "filePath");
@@ -138,8 +182,196 @@ FloatingWindow {
     }
 
     function rotate() {
+        if (busy) return;
+        const before = crop;
         quarterTurns = (quarterTurns + 1) % 4;
+        crop = Qt.rect(1 - before.y - before.height, before.x, before.height, before.width);
+        cropRatio = "Free";
         Qt.callLater(centerImage);
+    }
+
+    function resetAdjustments() {
+        brightness = contrast = saturation = temperature = tint = 0;
+    }
+
+    function setCrop(rect) {
+        if (!loaded || busy || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return;
+        const w = Math.max(1, Math.min(rotatedWidth, Math.round(rect.width)));
+        const h = Math.max(1, Math.min(rotatedHeight, Math.round(rect.height)));
+        const x = Math.max(0, Math.min(rotatedWidth - w, Math.round(rect.x)));
+        const y = Math.max(0, Math.min(rotatedHeight - h, Math.round(rect.y)));
+        crop = Qt.rect(x / rotatedWidth, y / rotatedHeight, w / rotatedWidth, h / rotatedHeight);
+    }
+
+    function chooseCropRatio(value) {
+        cropRatio = value;
+        if (aspectRatio <= 0) return;
+        const w = Math.min(cropPixels.width, cropPixels.height * aspectRatio);
+        const h = w / aspectRatio;
+        setCrop(Qt.rect(cropPixels.x + (cropPixels.width - w) / 2, cropPixels.y + (cropPixels.height - h) / 2, w, h));
+    }
+
+    function toggleCrop() {
+        cropping = !cropping;
+        if (cropping) editing = true;
+        fit();
+    }
+
+    function toggleEditing() {
+        editing = !editing;
+        if (!editing && cropping) {
+            cropping = false;
+            fit();
+        }
+    }
+
+    function showExport() {
+        if (!loaded || busy) return;
+        cropping = false;
+        exportPath = filePath.replace(/\.[^/.]+$/, "") + "-edited." + (exportFormat === "jpeg" ? "jpg" : exportFormat);
+        exportDialogOpen = true;
+    }
+
+    function exportImage(path) {
+        if (!loaded || busy) return false;
+        editError = "";
+        exportMessage = "";
+        if (rendererFailed) {
+            editError = "Editing and export require a working shader-capable graphics backend (OpenGL or Vulkan).";
+            return false;
+        }
+        // shortcut: bound source and output textures to 8192px / 128 MiB, use tiled rendering for larger exports.
+        if (pixelWidth > 8192 || pixelHeight > 8192 || exportStage.captureWidth > 8192 || exportStage.captureHeight > 8192 || exportStage.captureWidth * exportStage.captureHeight * 4 > 128 * 1024 * 1024) {
+            editError = "Image is too large to export (8192 pixels per side, 128 MiB decoded).";
+            return false;
+        }
+        if (!path.startsWith("/")) {
+            editError = "Choose an absolute path for the new export file.";
+            return false;
+        }
+        exportPath = path;
+        exportDialogOpen = false;
+        exporting = true;
+        encoder.command = [FilePaths.fromUrl(Qt.resolvedUrl("export-image")), path, exportFormat, String(exportQuality), String(cropPixels.width), String(cropPixels.height)];
+        encoder.running = true;
+        return true;
+    }
+
+    function renderExport(path) {
+        renderingExport = true;
+        Qt.callLater(() => {
+            if (exportRender.status === ShaderEffect.Error || !exportStage.grabToImage(result => {
+                if (!exporting || !renderingExport) return;
+                renderingExport = false;
+                if (!result.saveToFile(path)) {
+                    editError = "Could not save the full-resolution render. Check free disk space and image size.";
+                    encoder.write("cancel\n");
+                } else {
+                    encoder.write("save\n");
+                }
+            }, Qt.size(exportStage.width, exportStage.height))) {
+                editError = "Could not render the export. A shader-capable graphics backend is required.";
+                encoder.write("cancel\n");
+            }
+        });
+    }
+
+    Timer {
+        interval: 30000
+        running: viewer.exporting && viewer.renderingExport
+        onTriggered: {
+            viewer.renderingExport = false;
+            viewer.editError = "Rendering timed out. Restore the window and try exporting again.";
+            encoder.write("cancel\n");
+        }
+    }
+
+    function requestTrash() {
+        if (!filePath || busy) return;
+        trashPath = filePath;
+    }
+
+    function confirmTrash() {
+        if (!trashPath || busy) return;
+        trashNext = currentIndex >= 0 && currentIndex + 1 < folder.count ? folder.get(currentIndex + 1, "filePath") : currentIndex > 0 ? folder.get(currentIndex - 1, "filePath") : "";
+        trasher.command = ["gio", "trash", "--", trashPath];
+        trashPath = "";
+        editError = "";
+        trashing = true;
+        trasher.running = true;
+    }
+
+    Process {
+        id: encoder
+        stdinEnabled: true
+        stdout: SplitParser { onRead: data => viewer.renderExport(data) }
+        stderr: StdioCollector { id: encodeMessage }
+        onRunningChanged: {
+            if (!running && viewer.exporting) {
+                viewer.exporting = false;
+                viewer.editError = "Could not start the image export helper. Check that export-image is built and executable.";
+            }
+        }
+        onExited: exitCode => {
+            viewer.renderingExport = false;
+            viewer.exporting = false;
+            if (exitCode !== 0) {
+                viewer.editError = viewer.editError || encodeMessage.text.trim() || "Export failed. Check the destination and free disk space.";
+            } else {
+                viewer.exportedState = viewer.editState;
+                viewer.exportMessage = "Exported to " + viewer.exportPath;
+            }
+        }
+    }
+
+    Process {
+        id: trasher
+        stderr: StdioCollector { id: trashMessage }
+        onRunningChanged: {
+            if (!running && viewer.trashing) {
+                viewer.trashing = false;
+                viewer.editError = "Could not start gio trash. Install GLib and check PATH. The original was not deleted.";
+            }
+        }
+        onExited: exitCode => {
+            viewer.trashing = false;
+            if (exitCode !== 0)
+                viewer.editError = trashMessage.text.trim() || "Could not move this image to the trash. The original was not deleted.";
+            else
+                viewer.filePath = viewer.trashNext;
+        }
+    }
+
+    Image {
+        id: image
+        source: FilePaths.toFileUrl(viewer.filePath)
+        asynchronous: true
+        autoTransform: true
+        cache: false
+        visible: false
+        onStatusChanged: if (status === Image.Ready) Qt.callLater(viewer.centerImage)
+    }
+
+    Item {
+        id: exportStage
+        x: -width - 100
+        // Qt scales integer grab sizes by DPR. Pad the canvas, never resample the rendered pixels.
+        width: Math.ceil(viewer.cropPixels.width / viewer.devicePixelRatio)
+        height: Math.ceil(viewer.cropPixels.height / viewer.devicePixelRatio)
+        readonly property int captureWidth: Math.round(width * viewer.devicePixelRatio)
+        readonly property int captureHeight: Math.round(height * viewer.devicePixelRatio)
+        visible: viewer.exporting
+        EditedImage {
+            id: exportRender
+            width: viewer.cropPixels.width * exportStage.width / exportStage.captureWidth
+            height: viewer.cropPixels.height * exportStage.height / exportStage.captureHeight
+            source: image
+            region: Qt.vector4d(viewer.crop.x, viewer.crop.y, viewer.crop.width, viewer.crop.height)
+            adjustments: viewer.adjustments
+            tint: viewer.tint
+            turns: viewer.quarterTurns
+            flatten: viewer.flattenExport ? 1 : 0
+        }
     }
 
     FolderListModel {
@@ -161,6 +393,18 @@ FloatingWindow {
         currentFolder: viewer.folderPath ? FilePaths.toFileUrl(viewer.folderPath) : StandardPaths.writableLocation(StandardPaths.PicturesLocation)
         nameFilters: ["Images (" + viewer.imageFilters.join(" ") + ")", "All files (*)"]
         onAccepted: viewer.openUrl(selectedFile)
+    }
+
+    FileDialog {
+        id: exportPicker
+        parentWindow: viewport.Window.window
+        title: "Choose a new export file"
+        fileMode: FileDialog.SaveFile
+        options: FileDialog.DontConfirmOverwrite
+        currentFolder: picker.currentFolder
+        selectedFile: FilePaths.toFileUrl(viewer.exportPath)
+        nameFilters: ["Image (*." + (viewer.exportFormat === "jpeg" ? "jpg *.jpeg" : viewer.exportFormat === "tiff" ? "tif *.tiff" : viewer.exportFormat) + ")"]
+        onAccepted: viewer.exportPath = FilePaths.fromUrl(selectedFile)
     }
 
     // The script saves the clipboard image to a private session folder and prints its path.
@@ -196,11 +440,12 @@ FloatingWindow {
             Layout.fillWidth: true
             controls: windowControls
             title: viewer.displayName
-            subtitle: FilePaths.baseName(viewer.filePath)
+            subtitle: FilePaths.baseName(viewer.filePath) + (viewer.unexportedEdits ? " - Unexported edits" : "")
             onCloseRequested: Qt.quit()
         }
 
         RowLayout {
+            enabled: !viewer.busy && !viewer.exportDialogOpen && viewer.trashPath === ""
             Layout.fillWidth: true
             Layout.leftMargin: Style.spacingM
             Layout.rightMargin: Style.spacingM
@@ -264,7 +509,7 @@ FloatingWindow {
             }
             DIconButton {
                 iconName: "rotate_right"
-                tooltipText: "Rotate view (R), without changing the file"
+                tooltipText: "Rotate image (R), included in exports"
                 enabled: viewer.loaded
                 onClicked: viewer.rotate()
             }
@@ -275,117 +520,189 @@ FloatingWindow {
             }
         }
 
-        Rectangle {
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: Style.spacingM
+            Layout.rightMargin: Style.spacingM
+            Layout.bottomMargin: Style.spacingS
+            spacing: Style.spacingXS
+            enabled: !viewer.busy && !viewer.exportDialogOpen && viewer.trashPath === ""
+            DIconButton {
+                iconName: "tune"
+                tooltipText: "Edit adjustments (E)"
+                Accessible.name: "Edit adjustments"
+                enabled: viewer.loaded
+                variant: viewer.editing ? "tonal" : "standard"
+                onClicked: viewer.toggleEditing()
+            }
+            DIconButton {
+                iconName: "crop"
+                tooltipText: "Crop image (C)"
+                Accessible.name: "Crop image"
+                enabled: viewer.loaded
+                variant: viewer.cropping ? "tonal" : "standard"
+                onClicked: viewer.toggleCrop()
+            }
+            DIconButton {
+                iconName: "save_as"
+                tooltipText: "Export a new file (Ctrl+Shift+S)"
+                Accessible.name: "Export a new file"
+                enabled: viewer.loaded
+                onClicked: viewer.showExport()
+            }
+            DIconButton {
+                iconName: "delete"
+                tooltipText: "Move image to trash (Delete)"
+                Accessible.name: "Move image to trash"
+                enabled: viewer.filePath !== ""
+                onClicked: viewer.requestTrash()
+            }
+            StyledText {
+                text: viewer.unexportedEdits ? "Unexported edits" : ""
+                font.pixelSize: Style.fontSizeSmall
+                color: Style.surfaceTextMedium
+            }
+            Item { Layout.fillWidth: true }
+        }
+
+        RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.leftMargin: Style.spacingM
             Layout.rightMargin: Style.spacingM
-            radius: Style.cornerRadiusL
-            color: Style.surfaceContainerLow
+            spacing: Style.spacingM
 
-            DFlickable {
-                id: viewport
-                anchors.fill: parent
-                anchors.margins: Style.spacingS
-                clip: true
-                contentWidth: Math.max(width, viewer.rotatedWidth * viewer.zoomFactor / viewer.devicePixelRatio)
-                contentHeight: Math.max(height, viewer.rotatedHeight * viewer.zoomFactor / viewer.devicePixelRatio)
-                wheelEnabled: false
-                fadeEdges: false
-                flickableDirection: Flickable.HorizontalAndVerticalFlick
-                onWidthChanged: if (viewer.fitMode) Qt.callLater(viewer.centerImage)
-                onHeightChanged: if (viewer.fitMode) Qt.callLater(viewer.centerImage)
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: Style.cornerRadiusL
+                color: Style.surfaceContainerLow
 
-                // shortcut: full-image decoding uses Qt's 128 MiB allocation limit; add tiled decoding for larger panoramas.
-                Image {
-                    id: image
-                    objectName: "imageView"
+                DFlickable {
+                    id: viewport
+                    anchors.fill: parent
+                    anchors.margins: Style.spacingS
+                    clip: true
+                    contentWidth: Math.max(width, viewer.viewWidth * viewer.zoomFactor / viewer.devicePixelRatio)
+                    contentHeight: Math.max(height, viewer.viewHeight * viewer.zoomFactor / viewer.devicePixelRatio)
+                    interactive: !viewer.cropping && !viewer.busy
+                    wheelEnabled: false
+                    fadeEdges: false
+                    flickableDirection: Flickable.HorizontalAndVerticalFlick
+                    onWidthChanged: if (viewer.fitMode) Qt.callLater(viewer.centerImage)
+                    onHeightChanged: if (viewer.fitMode) Qt.callLater(viewer.centerImage)
+
+                    // shortcut: full-image decoding uses Qt's 128 MiB allocation limit; add tiled decoding for larger panoramas.
+                    EditedImage {
+                        id: editedPreview
+                        objectName: "imageView"
+                        anchors.centerIn: parent
+                        source: image
+                        visible: viewer.loaded
+                        width: viewer.viewWidth * viewer.zoomFactor / viewer.devicePixelRatio
+                        height: viewer.viewHeight * viewer.zoomFactor / viewer.devicePixelRatio
+                        region: viewer.cropping ? Qt.vector4d(0, 0, 1, 1) : Qt.vector4d(viewer.crop.x, viewer.crop.y, viewer.crop.width, viewer.crop.height)
+                        adjustments: viewer.adjustments
+                        tint: viewer.tint
+                        turns: viewer.quarterTurns
+                        flatten: viewer.flattenExport ? 1 : 0
+                        Accessible.role: Accessible.Graphic
+                        Accessible.name: FilePaths.baseName(viewer.filePath)
+                        CropOverlay {
+                            objectName: "cropOverlay"
+                            anchors.fill: parent
+                            visible: viewer.cropping
+                            enabled: !viewer.busy
+                            selection: viewer.cropPixels
+                            imageWidth: viewer.rotatedWidth
+                            imageHeight: viewer.rotatedHeight
+                            ratio: viewer.aspectRatio
+                            onEdited: selection => viewer.setCrop(selection)
+                        }
+                    }
+
+                    WheelHandler {
+                        target: null
+                        acceptedDevices: PointerDevice.Mouse
+                        onWheel: event => {
+                            viewer.zoomAt(Math.pow(1.0015, event.angleDelta.y), event.x, event.y);
+                            event.accepted = true;
+                        }
+                    }
+                    WheelHandler {
+                        target: null
+                        acceptedDevices: PointerDevice.TouchPad
+                        acceptedModifiers: Qt.ControlModifier
+                        onWheel: event => {
+                            viewer.zoomAt(Math.pow(1.0015, event.angleDelta.y), event.x, event.y);
+                            event.accepted = true;
+                        }
+                    }
+                }
+
+                Column {
                     anchors.centerIn: parent
-                    source: FilePaths.toFileUrl(viewer.filePath)
-                    asynchronous: true
-                    autoTransform: true
-                    cache: false
-                    mipmap: true
-                    width: viewer.pixelWidth * viewer.zoomFactor / viewer.devicePixelRatio
-                    height: viewer.pixelHeight * viewer.zoomFactor / viewer.devicePixelRatio
-                    rotation: viewer.quarterTurns * 90
-                    Accessible.role: Accessible.Graphic
-                    Accessible.name: FilePaths.baseName(viewer.filePath)
-                    onStatusChanged: if (status === Image.Ready) Qt.callLater(viewer.centerImage)
-                }
+                    width: Math.min(parent.width - Style.spacingXL * 2, 480)
+                    spacing: Style.spacingL
+                    visible: !viewer.loaded
 
-                WheelHandler {
-                    target: null
-                    acceptedDevices: PointerDevice.Mouse
-                    onWheel: event => {
-                        viewer.zoomAt(Math.pow(1.0015, event.angleDelta.y), event.x, event.y);
-                        event.accepted = true;
+                    DIcon {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        name: viewer.failed ? "broken_image" : "image"
+                        size: 56
+                        color: viewer.failed ? Style.error : Style.primary
+                    }
+                    StyledText {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: {
+                            if (viewer.failed)
+                                return "Couldn't open this image. It may be damaged, unsupported, or exceed the 128 MiB decoded-image limit.";
+                            if (viewer.emptyFolder)
+                                return "No supported images in this folder.";
+                            if (viewer.selectFirstPending)
+                                return "Loading folder...";
+                            return viewer.filePath ? "Loading image..." : "Drop an image here, or choose an image or folder.";
+                        }
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
+                    }
+                    Row {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: Style.spacingS
+                        visible: image.status !== Image.Loading
+                        DButton {
+                            text: "Open image"
+                            iconName: "add_photo_alternate"
+                            onClicked: picker.open()
+                        }
+                        DButton {
+                            text: "Open folder"
+                            iconName: "folder_open"
+                            variant: "tonal"
+                            onClicked: folderPicker.open()
+                        }
                     }
                 }
-                WheelHandler {
-                    target: null
-                    acceptedDevices: PointerDevice.TouchPad
-                    acceptedModifiers: Qt.ControlModifier
-                    onWheel: event => {
-                        viewer.zoomAt(Math.pow(1.0015, event.angleDelta.y), event.x, event.y);
-                        event.accepted = true;
+
+                DropArea {
+                    enabled: !viewer.dialogOpen
+                    anchors.fill: parent
+                    onEntered: drag => drag.accepted = drag.hasUrls && drag.urls.length === 1 && String(drag.urls[0]).startsWith("file:///")
+                    onDropped: drop => {
+                        if (drop.urls.length === 1 && viewer.openUrl(drop.urls[0]))
+                            drop.acceptProposedAction();
                     }
                 }
             }
 
-            Column {
-                anchors.centerIn: parent
-                width: Math.min(parent.width - Style.spacingXL * 2, 480)
-                spacing: Style.spacingL
-                visible: !viewer.loaded
-
-                DIcon {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    name: viewer.failed ? "broken_image" : "image"
-                    size: 56
-                    color: viewer.failed ? Style.error : Style.primary
-                }
-                StyledText {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.WordWrap
-                    text: {
-                        if (viewer.failed)
-                            return "Couldn't open this image. It may be damaged, unsupported, or too large.";
-                        if (viewer.emptyFolder)
-                            return "No supported images in this folder.";
-                        if (viewer.selectFirstPending)
-                            return "Loading folder...";
-                        return viewer.filePath ? "Loading image..." : "Drop an image here, or choose an image or folder.";
-                    }
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: text
-                }
-                Row {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: Style.spacingS
-                    visible: image.status !== Image.Loading
-                    DButton {
-                        text: "Open image"
-                        iconName: "add_photo_alternate"
-                        onClicked: picker.open()
-                    }
-                    DButton {
-                        text: "Open folder"
-                        iconName: "folder_open"
-                        variant: "tonal"
-                        onClicked: folderPicker.open()
-                    }
-                }
-            }
-
-            DropArea {
-                anchors.fill: parent
-                onEntered: drag => drag.accepted = drag.hasUrls && drag.urls.length === 1 && String(drag.urls[0]).startsWith("file:///")
-                onDropped: drop => {
-                    if (drop.urls.length === 1 && viewer.openUrl(drop.urls[0]))
-                        drop.acceptProposedAction();
-                }
+            EditorPanel {
+                Layout.preferredWidth: 250
+                Layout.fillHeight: true
+                visible: viewer.editing && viewer.loaded
+                enabled: !viewer.dialogOpen
+                viewer: viewer
             }
         }
 
@@ -398,6 +715,7 @@ FloatingWindow {
             Layout.rightMargin: Style.spacingM
             Layout.topMargin: Style.spacingS
             visible: viewer.thumbnailsVisible
+            enabled: !viewer.dialogOpen
             model: folder
             preferredItemWidth: 120
             currentIndex: viewer.currentIndex
@@ -465,8 +783,10 @@ FloatingWindow {
             Layout.fillWidth: true
             Layout.margins: Style.spacingM
             font.pixelSize: Style.fontSizeSmall
-            color: viewer.pasteError ? Style.error : Style.surfaceTextMedium
-            text: viewer.pasteError ? viewer.pasteError : viewer.loaded ? viewer.pixelWidth + " x " + viewer.pixelHeight + " px" + (viewer.currentIndex >= 0 ? "   |   " + (viewer.currentIndex + 1) + " / " + viewer.imageCount : "") + "   |   Scroll to zoom, drag to pan" : "F: fit   |   1: actual pixels   |   R: rotate   |   F11: fullscreen"
+            color: viewer.pasteError || viewer.editError ? Style.error : Style.surfaceTextMedium
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            text: viewer.editError || viewer.pasteError || (viewer.busy ? "Working..." : viewer.exportMessage) || (viewer.loaded ? viewer.cropPixels.width + " x " + viewer.cropPixels.height + " px" + (viewer.unexportedEdits ? "   |   Unexported edits" : "") + (viewer.currentIndex >= 0 ? "   |   " + (viewer.currentIndex + 1) + " / " + viewer.imageCount : "") + "   |   Scroll to zoom, drag to pan" : "F: fit   |   1: actual pixels   |   R: rotate   |   F11: fullscreen")
             Accessible.name: text
         }
     }
@@ -476,17 +796,97 @@ FloatingWindow {
         targetWindow: viewer
     }
 
+    DDialog {
+        anchors.fill: parent
+        embedded: false
+        opened: viewer.exportDialogOpen
+        visible: opened
+        title: "Export a new image"
+        supportingText: "Originals are never overwritten. JPEG and BMP use a white background."
+        onRejected: viewer.exportDialogOpen = false
+        onAccepted: viewer.exportImage(viewer.exportPath)
+        DDropdown {
+            width: parent.width
+            text: "Format"
+            options: ["PNG", "JPEG", "WebP", "TIFF", "BMP"]
+            optionValues: ["png", "jpeg", "webp", "tiff", "bmp"]
+            currentValue: viewer.exportFormat
+            Accessible.name: "Export format"
+            onValueChanged: value => {
+                viewer.exportFormat = value;
+                viewer.exportPath = viewer.exportPath.replace(/\.[^/.]+$/, "") + "." + (value === "jpeg" ? "jpg" : value);
+            }
+        }
+        StyledText { text: "Quality"; visible: quality.visible }
+        DSlider {
+            id: quality
+            width: parent.width
+            minimum: 0
+            maximum: 100
+            visible: viewer.exportFormat === "jpeg" || viewer.exportFormat === "webp"
+            Accessible.name: "Export quality"
+            Binding on value { value: viewer.exportQuality }
+            onSliderValueChanged: newValue => viewer.exportQuality = newValue
+        }
+        DTextField {
+            width: parent.width
+            text: viewer.exportPath
+            labelText: "New file path"
+            Accessible.name: "New export file path"
+            onTextChanged: viewer.exportPath = text
+        }
+        DButton { text: "Choose location"; onClicked: exportPicker.open() }
+        StyledText {
+            width: parent.width
+            text: viewer.editError
+            textFormat: Text.PlainText
+            color: Style.error
+            wrapMode: Text.Wrap
+            visible: text !== ""
+        }
+        actions: [
+            DButton { text: "Cancel"; variant: "text"; onClicked: viewer.exportDialogOpen = false },
+            DButton { text: "Export"; onClicked: viewer.exportImage(viewer.exportPath) }
+        ]
+    }
+
+    DDialog {
+        anchors.fill: parent
+        embedded: false
+        opened: viewer.trashPath !== ""
+        visible: opened
+        title: "Move image to trash?"
+        supportingText: "This moves the original to the trash, never deletes it permanently." + (viewer.unexportedEdits ? " Unexported edits will be lost." : "")
+        onRejected: viewer.trashPath = ""
+        // Return defaults to cancellation, not a destructive action.
+        onAccepted: viewer.trashPath = ""
+        StyledText {
+            width: parent.width
+            text: FilePaths.baseName(viewer.trashPath)
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+        }
+        actions: [
+            DButton { text: "Cancel"; variant: "text"; onClicked: viewer.trashPath = "" },
+            DButton { text: "Move to trash"; danger: true; Accessible.name: "Confirm move to trash"; onClicked: viewer.confirmTrash() }
+        ]
+    }
+
     Shortcut { sequence: "Ctrl+O"; enabled: !viewer.dialogOpen; onActivated: picker.open() }
     Shortcut { sequence: "Ctrl+Shift+O"; enabled: !viewer.dialogOpen; onActivated: folderPicker.open() }
     Shortcut { sequence: "Ctrl+V"; enabled: !viewer.dialogOpen; onActivated: viewer.pasteClipboard() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
-    Shortcut { sequences: ["Left", "PgUp"]; enabled: !viewer.dialogOpen; onActivated: viewer.step(-1) }
-    Shortcut { sequences: ["Right", "PgDown"]; enabled: !viewer.dialogOpen; onActivated: viewer.step(1) }
+    Shortcut { sequences: ["Left", "PgUp"]; enabled: !viewer.dialogOpen && !viewer.editing && !viewer.cropping; onActivated: viewer.step(-1) }
+    Shortcut { sequences: ["Right", "PgDown"]; enabled: !viewer.dialogOpen && !viewer.editing && !viewer.cropping; onActivated: viewer.step(1) }
     Shortcut { sequences: ["Ctrl++", "Ctrl+="]; enabled: viewer.loaded && !viewer.dialogOpen; onActivated: viewer.zoomAt(1.25) }
     Shortcut { sequence: "Ctrl+-"; enabled: viewer.loaded && !viewer.dialogOpen; onActivated: viewer.zoomAt(1 / 1.25) }
     Shortcut { sequence: "1"; enabled: viewer.loaded && !viewer.dialogOpen; onActivated: viewer.actualSize() }
     Shortcut { sequence: "F"; enabled: viewer.loaded && !viewer.dialogOpen; onActivated: viewer.fit() }
     Shortcut { sequence: "R"; enabled: viewer.loaded && !viewer.dialogOpen; onActivated: viewer.rotate() }
+    Shortcut { sequence: "E"; enabled: viewer.loaded && !viewer.dialogOpen; onActivated: viewer.toggleEditing() }
+    Shortcut { sequence: "C"; enabled: viewer.loaded && !viewer.dialogOpen; onActivated: viewer.toggleCrop() }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: viewer.loaded && !viewer.dialogOpen; onActivated: viewer.showExport() }
+    Shortcut { sequence: "Delete"; enabled: viewer.filePath !== "" && !viewer.dialogOpen; onActivated: viewer.requestTrash() }
     Shortcut { sequence: "F11"; enabled: !viewer.dialogOpen; onActivated: viewer.fullscreen = !viewer.fullscreen }
     Shortcut {
         sequence: "Escape"
