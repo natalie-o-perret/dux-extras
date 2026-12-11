@@ -7,7 +7,9 @@ Item {
     id: root
 
     property bool active: false
-    property var helperCommand: ["dux-certificates-helper"]
+    // Runs the helper from the plugin folder. The Nix package swaps in a wrapper with its dependencies.
+    property var helperCommand: ["python3", "-m", "backend.certs"]
+    readonly property string pluginDir: decodeURIComponent(Qt.resolvedUrl(".").toString().replace(/^file:\/\//, ""))
     property var sources: []
     property var certificates: []
     property string error: ""
@@ -88,6 +90,7 @@ Item {
     }
 
     Process {
+        workingDirectory: root.pluginDir
         id: worker
         command: root.helperCommand
         stdinEnabled: true

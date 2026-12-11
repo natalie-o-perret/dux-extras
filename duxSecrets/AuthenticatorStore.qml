@@ -7,7 +7,9 @@ Item {
     id: root
 
     property bool active: false
-    property var helperCommand: ["dux-authenticator-helper"]
+    // Runs the helper from the plugin folder. The Nix package swaps in a wrapper with its dependencies.
+    property var helperCommand: ["python3", "-m", "backend.auth_bridge"]
+    readonly property string pluginDir: decodeURIComponent(Qt.resolvedUrl(".").toString().replace(/^file:\/\//, ""))
     property var accounts: []
     property var devices: []
     property bool locked: false
@@ -155,6 +157,7 @@ Item {
     }
 
     Process {
+        workingDirectory: root.pluginDir
         id: watcher
         command: root.helperCommand
         stdinEnabled: true
@@ -189,6 +192,7 @@ Item {
         }
     }
     Process {
+        workingDirectory: root.pluginDir
         id: worker
         command: root.helperCommand
         stdinEnabled: true
@@ -237,6 +241,7 @@ Item {
         }
     }
     Process {
+        workingDirectory: root.pluginDir
         id: clipboard
         command: root.helperCommand
         stdinEnabled: true

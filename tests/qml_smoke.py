@@ -22,7 +22,7 @@ def main():
         for folder in args.dms.iterdir():
             if folder.is_dir():
                 (harness / folder.name).symlink_to(folder)
-        (harness / "plugin").symlink_to(root / "plugin")
+        (harness / "plugin").symlink_to(root / "duxSecrets")
         shutil.copy(
             root / "tests" / ("auth_smoke.qml" if args.auth else "smoke.qml"), harness / "shell.qml"
         )

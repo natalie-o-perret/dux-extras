@@ -7,7 +7,9 @@ Item {
     id: root
 
     property bool active: false
-    property var helperCommand: ["dux-secrets-helper"]
+    // Runs the helper from the plugin folder. The Nix package swaps in a wrapper with its dependencies.
+    property var helperCommand: ["python3", "-m", "backend.bridge"]
+    readonly property string pluginDir: decodeURIComponent(Qt.resolvedUrl(".").toString().replace(/^file:\/\//, ""))
     property var collections: []
     property var items: []
     property var collection: null
@@ -196,6 +198,7 @@ Item {
     }
 
     Process {
+        workingDirectory: root.pluginDir
         id: worker
         command: root.helperCommand
         stdinEnabled: true
@@ -222,6 +225,7 @@ Item {
         onExited: root.finish()
     }
     Process {
+        workingDirectory: root.pluginDir
         id: clipboard
         command: root.helperCommand
         stdinEnabled: true

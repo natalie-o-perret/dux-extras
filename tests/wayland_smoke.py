@@ -73,7 +73,7 @@ def main():
                         "import sys; from backend.bridge import copy_until; "
                         "copy_until(sys.stdin.read(), 30)",
                     ],
-                    env=env,
+                    env=env | {"PYTHONPATH": "duxSecrets"},
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
