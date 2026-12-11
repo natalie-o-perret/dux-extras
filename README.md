@@ -17,7 +17,7 @@ dependencies.
 
 | App | What it does |
 | --- | --- |
-| [Images](apps/dux-images) | Image viewer: open an image or browse a folder, images are never modified |
+| [Images](apps/dux-images) | Image viewer and editor: adjustments, crop, export and confirmed trash. Originals are never overwritten |
 
 ## Nix
 
