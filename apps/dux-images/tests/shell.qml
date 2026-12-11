@@ -13,6 +13,7 @@ ShellRoot {
     property int waitTicks: 0
     property int formatIndex: 0
     property bool previewSaved: false
+    property string pastedFile: ""
     readonly property var formats: ["png", "jpeg", "webp", "tiff", "bmp"]
     readonly property string exportDir: Quickshell.env("TEST_EXPORT_DIR")
     readonly property string first: Quickshell.env("TEST_FIRST")
@@ -274,11 +275,13 @@ ShellRoot {
                     test.phase++;
                     break;
                 case 23:
-                    if (!viewer.loaded || !viewer.filePath.startsWith(Quickshell.env("XDG_RUNTIME_DIR") + "/dux-images/clipboard/"))
+                    if (!viewer.loaded || viewer.currentIndex < 0 || !viewer.filePath.startsWith(Quickshell.env("XDG_RUNTIME_DIR") + "/dux-images/clipboard/"))
                         return;
                     test.check(viewer.pixelWidth === 64 && viewer.pixelHeight === 48 && viewer.pasteError === "", "Ctrl+V opens the clipboard image");
-                    viewer.openUrl(Quickshell.env("TEST_EDIT"));
-                    test.phase++;
+                    test.pastedFile = viewer.filePath;
+                    viewer.requestTrash();
+                    test.findItem(viewer.contentItem, "confirmTrashButton").click();
+                    test.phase = 46;
                     break;
                 case 24:
                     if (!viewer.loaded || viewer.filePath !== Quickshell.env("TEST_EDIT")) return;
@@ -461,6 +464,13 @@ ShellRoot {
                     test.check(viewer.editError !== "" && viewer.filePath === Quickshell.env("TEST_ALPHA"), "Failed trash reports an error and stays on the original");
                     console.log("DUX_IMAGES_TEST_PASS");
                     Qt.quit();
+                    break;
+                case 46:
+                    if (viewer.busy) return;
+                    test.check(viewer.editError === "" && viewer.filePath !== test.pastedFile, "Confirm button trashes clipboard images: " + viewer.editError);
+                    viewer.openUrl(Quickshell.env("TEST_EDIT"));
+                    test.phase = 24;
+                    break;
                 }
             } catch (error) {
                 console.error("DUX_IMAGES_TEST_FAIL:", error.message);

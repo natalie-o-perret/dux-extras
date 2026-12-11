@@ -26,6 +26,8 @@ Images always browses a folder. Opening a file selects it in its containing fold
 
 Pasting saves the clipboard image to a private folder, `$XDG_RUNTIME_DIR/dux-images/clipboard`, and opens it there. Earlier pastes stay one arrow key away until you log out. `dimages --clipboard` does the same from a terminal or a compositor shortcut.
 
+Trashed clipboard images stay in the private session trash at `$XDG_RUNTIME_DIR/dux-images/trash/Trash/files`, also until logout. You can recover them from that folder. This keeps clipboard history session-only and avoids GIO's refusal to trash files on runtime tmpfs mounts. Other images use the normal desktop trash.
+
 Originals are never overwritten. Export always creates a new file and refuses existing paths, including symbolic links. Delete asks for confirmation, then uses `gio trash`, never permanent deletion. The next image opens afterwards, or the previous one if there is no next image.
 
 The edit panel offers brightness, contrast, saturation, temperature and tint, with live preview and a reset button. Crop has draggable corner handles and Free, Original, 1:1, 4:3 and 16:9 ratios. Drag inside the selection to move it. Focus the selection or a handle and use arrow keys for one-pixel steps, or Shift+arrow for ten. Apply crop to preview just the selected area. Rotation keeps the selected source pixels.
