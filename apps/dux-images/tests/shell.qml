@@ -11,6 +11,10 @@ ShellRoot {
     id: test
     property int phase: 0
     property int waitTicks: 0
+    property int formatIndex: 0
+    property bool previewSaved: false
+    readonly property var formats: ["png", "jpeg", "webp", "tiff", "bmp"]
+    readonly property string exportDir: Quickshell.env("TEST_EXPORT_DIR")
     readonly property string first: Quickshell.env("TEST_FIRST")
     readonly property string second: Quickshell.env("TEST_SECOND")
     readonly property string broken: Quickshell.env("TEST_BROKEN")
@@ -48,8 +52,8 @@ ShellRoot {
 
     function checkPixels() {
         const image = findItem(viewer.contentItem, "imageView");
-        check(image && Math.abs(image.width * viewer.devicePixelRatio - viewer.pixelWidth * viewer.zoomFactor) < 0.01, "Physical-pixel image width");
-        check(Math.abs(image.height * viewer.devicePixelRatio - viewer.pixelHeight * viewer.zoomFactor) < 0.01, "Physical-pixel image height");
+        check(image && Math.abs(image.width * viewer.devicePixelRatio - viewer.viewWidth * viewer.zoomFactor) < 0.01, "Physical-pixel image width");
+        check(Math.abs(image.height * viewer.devicePixelRatio - viewer.viewHeight * viewer.zoomFactor) < 0.01, "Physical-pixel image height");
     }
 
     Timer {
@@ -273,6 +277,188 @@ ShellRoot {
                     if (!viewer.loaded || !viewer.filePath.startsWith(Quickshell.env("XDG_RUNTIME_DIR") + "/dux-images/clipboard/"))
                         return;
                     test.check(viewer.pixelWidth === 64 && viewer.pixelHeight === 48 && viewer.pasteError === "", "Ctrl+V opens the clipboard image");
+                    viewer.openUrl(Quickshell.env("TEST_EDIT"));
+                    test.phase++;
+                    break;
+                case 24:
+                    if (!viewer.loaded || viewer.filePath !== Quickshell.env("TEST_EDIT")) return;
+                    test.check(!viewer.hasEdits && !viewer.unexportedEdits, "Fresh edit state");
+                    viewer.actualSize();
+                    test.check(viewer.exportImage(test.exportDir + "/baseline.png"), "Start original-resolution export");
+                    test.check(!viewer.openUrl(test.first), "Navigation is locked during export");
+                    test.phase++;
+                    break;
+                case 25:
+                    if (viewer.busy) return;
+                    test.check(viewer.editError === "" && viewer.exportMessage !== "", "Baseline export: " + viewer.editError);
+                    viewer.toggleCrop();
+                    for (const value of ["Original", "1:1", "4:3", "16:9"]) {
+                        viewer.crop = Qt.rect(0, 0, 1, 1);
+                        viewer.chooseCropRatio(value);
+                        test.check(Math.abs(viewer.cropPixels.width / viewer.cropPixels.height - viewer.aspectRatio) < 0.025, "Crop ratio " + value);
+                    }
+                    viewer.crop = Qt.rect(0, 0, 1, 1);
+                    viewer.chooseCropRatio("Free");
+                    const overlay = test.findItem(viewer.contentItem, "cropOverlay");
+                    overlay.resize(viewer.cropPixels, 3, -40, -40);
+                    test.check(viewer.cropPixels.width === 80 && viewer.cropPixels.height === 40, "Crop handles resize");
+                    overlay.move(viewer.cropPixels, 10, 15);
+                    test.check(viewer.cropPixels.x === 10 && viewer.cropPixels.y === 15, "Crop moves");
+                    viewer.rotate();
+                    test.check(viewer.cropPixels.width === 40 && viewer.cropPixels.height === 80 && viewer.cropPixels.x === 25 && viewer.cropPixels.y === 10, "Rotation preserves selected source pixels");
+                    viewer.toggleCrop();
+                    viewer.brightness = 0.2;
+                    viewer.contrast = 0.1;
+                    viewer.saturation = -0.3;
+                    viewer.temperature = 0.4;
+                    viewer.tint = -0.2;
+                    test.check(viewer.hasEdits && viewer.unexportedEdits && viewer.title.endsWith(" *"), "Unexported edits are visible");
+                    viewer.actualSize();
+                    test.phase++;
+                    break;
+                case 26:
+                    viewer.exportFormat = test.formats[test.formatIndex];
+                    test.check(viewer.exportImage(test.exportDir + "/edited." + viewer.exportFormat), "Start edited export");
+                    test.phase++;
+                    break;
+                case 27:
+                    if (viewer.busy) return;
+                    test.check(viewer.editError === "" && !viewer.unexportedEdits, "Edited export " + viewer.exportFormat + ": " + viewer.editError);
+                    if (++test.formatIndex < test.formats.length) {
+                        test.phase = 26;
+                        break;
+                    }
+                    viewer.exportFormat = "png";
+                    test.phase++;
+                    break;
+                case 28:
+                    test.findItem(viewer.contentItem, "imageView").grabToImage(result => {
+                        test.previewSaved = result.saveToFile(test.exportDir + "/preview.png");
+                    }, Qt.size(40, 80));
+                    test.phase++;
+                    break;
+                case 29:
+                    if (!test.previewSaved) return;
+                    viewer.exportFormat = "jpeg";
+                    viewer.exportQuality = 10;
+                    viewer.exportImage(test.exportDir + "/low-quality.jpeg");
+                    test.phase++;
+                    break;
+                case 30:
+                    if (viewer.busy) return;
+                    test.check(viewer.editError === "", "JPEG quality export: " + viewer.editError);
+                    viewer.exportFormat = "webp";
+                    viewer.exportImage(test.exportDir + "/low-quality.webp");
+                    test.phase++;
+                    break;
+                case 31:
+                    if (viewer.busy) return;
+                    test.check(viewer.editError === "", "WebP quality export: " + viewer.editError);
+                    viewer.exportImage(Quickshell.env("TEST_EDIT"));
+                    test.phase++;
+                    break;
+                case 32:
+                    if (viewer.busy) return;
+                    test.check(viewer.editError.includes("overwrite"), "Refuse to overwrite original");
+                    viewer.exportImage(test.exportDir + "/missing/output.png");
+                    test.phase++;
+                    break;
+                case 33:
+                    if (viewer.busy) return;
+                    test.check(viewer.editError !== "", "Failed export reports an error");
+                    viewer.brightness = 0.5;
+                    test.check(viewer.unexportedEdits, "Changes after export are dirty");
+                    const brightnessSlider = test.findItem(viewer.contentItem, "brightnessSlider");
+                    test.check(brightnessSlider.value === 50, "Slider follows adjustment state");
+                    brightnessSlider.commit(75);
+                    test.check(viewer.brightness === 0.75, "Slider updates preview state");
+                    viewer.resetAdjustments();
+                    test.check(viewer.brightness === 0 && viewer.contrast === 0 && viewer.saturation === 0 && viewer.temperature === 0 && viewer.tint === 0, "Reset all adjustments");
+                    test.check(brightnessSlider.value === 0, "Reset updates the sliders too");
+                    const resetCropButton = test.findItem(viewer.contentItem, "resetCropButton");
+                    resetCropButton.forceActiveFocus(Qt.TabFocusReason);
+                    test.check(test.findItem(viewer.contentItem, "editorScroll").contentY > 0, "Keyboard focus reveals controls below the panel fold");
+                    viewer.openUrl(Quickshell.env("TEST_WIDE"));
+                    test.phase++;
+                    break;
+                case 34:
+                    if (!viewer.loaded) return;
+                    test.check(!viewer.hasEdits && !viewer.unexportedEdits && viewer.quarterTurns === 0, "Switching images resets edits");
+                    test.check(!viewer.exportImage(test.exportDir + "/wide.png") && viewer.editError.includes("too large"), "Oversized exports report an error");
+                    viewer.openUrl(Quickshell.env("TEST_OVERSIZED"));
+                    test.phase++;
+                    break;
+                case 35:
+                    if (!viewer.failed) return;
+                    viewer.openUrl(Quickshell.env("TEST_TRASH"));
+                    test.phase++;
+                    break;
+                case 36:
+                    if (!viewer.loaded || viewer.currentIndex !== 0 || viewer.imageCount !== 2) return;
+                    viewer.requestTrash();
+                    test.check(viewer.trashPath === viewer.filePath && !viewer.busy, "Trash requires confirmation");
+                    viewer.trashPath = "";
+                    test.check(viewer.loaded, "Cancelling trash keeps the original open");
+                    viewer.requestTrash();
+                    viewer.confirmTrash();
+                    test.phase++;
+                    break;
+                case 37:
+                    if (viewer.busy || !viewer.loaded || !viewer.filePath.endsWith("02 keep.png")) return;
+                    test.check(viewer.editError === "" && !viewer.hasEdits, "Trash selects the next image and resets edits");
+                    viewer.openUrl(Quickshell.env("TEST_EDIT"));
+                    test.phase++;
+                    break;
+                case 38:
+                    if (!viewer.loaded || viewer.filePath !== Quickshell.env("TEST_EDIT")) return;
+                    viewer.exportFormat = "png";
+                    viewer.setCrop(Qt.rect(7, 11, 13, 9));
+                    viewer.exportImage(test.exportDir + "/odd.png");
+                    test.phase++;
+                    break;
+                case 39:
+                    if (viewer.busy) return;
+                    test.check(viewer.editError === "", "Odd-sized pixel-exact export: " + viewer.editError);
+                    viewer.setCrop(Qt.rect(7, 11, 1, 1));
+                    viewer.exportImage(test.exportDir + "/tiny.png");
+                    test.phase++;
+                    break;
+                case 40:
+                    if (viewer.busy) return;
+                    test.check(viewer.editError === "", "Single-pixel export: " + viewer.editError);
+                    viewer.openUrl(Quickshell.env("TEST_ALPHA"));
+                    test.phase++;
+                    break;
+                case 41:
+                    if (!viewer.loaded || viewer.filePath !== Quickshell.env("TEST_ALPHA")) return;
+                    viewer.exportImage(test.exportDir + "/alpha.png");
+                    test.phase++;
+                    break;
+                case 42:
+                    if (viewer.busy) return;
+                    test.check(viewer.editError === "", "Alpha export: " + viewer.editError);
+                    viewer.exportFormat = "bmp";
+                    viewer.exportImage(test.exportDir + "/alpha.bmp");
+                    test.phase++;
+                    break;
+                case 43:
+                    if (viewer.busy) return;
+                    test.check(viewer.editError === "", "Flattened BMP export: " + viewer.editError);
+                    viewer.exportFormat = "jpeg";
+                    viewer.exportQuality = 100;
+                    viewer.exportImage(test.exportDir + "/alpha.jpeg");
+                    test.phase++;
+                    break;
+                case 44:
+                    if (viewer.busy) return;
+                    test.check(viewer.editError === "", "Flattened JPEG export: " + viewer.editError);
+                    viewer.trashPath = viewer.filePath + ".missing";
+                    viewer.confirmTrash();
+                    test.phase++;
+                    break;
+                case 45:
+                    if (viewer.busy) return;
+                    test.check(viewer.editError !== "" && viewer.filePath === Quickshell.env("TEST_ALPHA"), "Failed trash reports an error and stays on the original");
                     console.log("DUX_IMAGES_TEST_PASS");
                     Qt.quit();
                 }
@@ -284,7 +470,7 @@ ShellRoot {
     }
 
     Timer {
-        interval: 15000
+        interval: 30000
         running: true
         onTriggered: {
             console.error("DUX_IMAGES_TEST_FAIL: timeout in phase", test.phase, "loaded", viewer.loaded, "failed", viewer.failed, "count", viewer.imageCount, "index", viewer.currentIndex, "accent", theme.tokens.primary, "path", viewer.filePath);
