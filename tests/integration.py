@@ -53,7 +53,9 @@ def main():
                 if helper
                 else [
                     sys.executable,
-                    str(Path(__file__).resolve().parents[1] / "duxSecrets/backend/bridge.py"),
+                    str(
+                        Path(__file__).resolve().parents[1] / "plugins/duxSecrets/backend/bridge.py"
+                    ),
                 ]
             )
             result = subprocess.run(

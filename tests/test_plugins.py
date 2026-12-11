@@ -15,20 +15,20 @@ class PluginTests(unittest.TestCase):
             ("duxAnimations", "duxAnimations", "DuxAnimations.qml"),
         ):
             with self.subTest(plugin=plugin_id):
-                manifest = json.loads((ROOT / folder / "plugin.json").read_text())
+                manifest = json.loads((ROOT / "plugins" / folder / "plugin.json").read_text())
                 self.assertEqual(manifest["id"], plugin_id)
                 self.assertEqual(manifest["component"], "./" + component)
-                self.assertTrue((ROOT / folder / component).is_file())
+                self.assertTrue((ROOT / "plugins" / folder / component).is_file())
 
     def test_dux_secrets_runs_its_helpers_from_its_own_folder(self):
         # Registry installs copy only the plugin folder, so every helper module must live there.
-        for store in (ROOT / "duxSecrets").glob("*Store.qml"):
+        for store in (ROOT / "plugins" / "duxSecrets").glob("*Store.qml"):
             with self.subTest(store=store.name):
                 module = re.search(
                     r'helperCommand: \["python3", "-m", "([a-z_.]+)"\]', store.read_text()
                 )
                 self.assertIsNotNone(module)
-                path = ROOT / "duxSecrets" / (module[1].replace(".", "/") + ".py")
+                path = ROOT / "plugins" / "duxSecrets" / (module[1].replace(".", "/") + ".py")
                 self.assertTrue(path.is_file(), path)
 
     def test_authenticator_keeps_the_existing_vault_identity(self):

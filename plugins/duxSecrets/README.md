@@ -92,13 +92,13 @@ If a Python module is missing, the plugin says which ones to install.
 The flake packages the plugin with its helpers and dependencies:
 
 ```nix
-inputs.dux-plugins.url = "github:natalie-o-perret/dux-plugins";
-inputs.dux-plugins.inputs.nixpkgs.follows = "nixpkgs";
+inputs.dux-extras.url = "github:natalie-o-perret/dux-extras";
+inputs.dux-extras.inputs.nixpkgs.follows = "nixpkgs";
 ```
 
 ```nix
 let
-  secrets = inputs.dux-plugins.packages.${pkgs.stdenv.hostPlatform.system}.dux-secrets;
+  secrets = inputs.dux-extras.packages.${pkgs.stdenv.hostPlatform.system}.dux-secrets;
 in {
   programs.dank-material-shell.plugins.duxSecrets = {
     enable = true;

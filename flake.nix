@@ -37,12 +37,12 @@
           ];
           doCheck = true;
           checkPhase = ''
-            ruff check duxSecrets tests
-            PYTHONPATH=duxSecrets python -m unittest discover -s tests -v
+            ruff check plugins/duxSecrets tests
+            PYTHONPATH=plugins/duxSecrets python -m unittest discover -s tests -v
           '';
           installPhase = ''
             mkdir -p "$out/bin" "$out/share/dms/plugins"
-            cp -r duxSecrets "$out/share/dms/plugins/duxSecrets"
+            cp -r plugins/duxSecrets "$out/share/dms/plugins/duxSecrets"
             ${helper "dux-secrets-helper" "backend.bridge" [
               pkgs.wl-clipboard
               pkgs.coreutils
@@ -66,7 +66,7 @@
 
         dux-animations = pkgs.runCommand "dux-animations" { } ''
           mkdir -p "$out/share/dms/plugins"
-          cp -r ${./duxAnimations} "$out/share/dms/plugins/duxAnimations"
+          cp -r ${./plugins/duxAnimations} "$out/share/dms/plugins/duxAnimations"
         '';
       };
 
