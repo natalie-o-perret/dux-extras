@@ -291,8 +291,16 @@ FloatingWindow {
         trashPath = filePath;
     }
 
+    function isClipboardImage(path) {
+        const runtime = Quickshell.env("XDG_RUNTIME_DIR");
+        return runtime !== "" && path.startsWith(runtime + "/dux-images/clipboard/");
+    }
+
     function confirmTrash() {
         if (!trashPath || busy) return;
+        const runtime = Quickshell.env("XDG_RUNTIME_DIR");
+        // GIO rejects runtime tmpfs mounts unless its home trash is on that filesystem too.
+        trasher.environment = isClipboardImage(trashPath) ? {HOME: runtime + "/dux-images", XDG_DATA_HOME: runtime + "/dux-images/trash"} : ({});
         trashNext = currentIndex >= 0 && currentIndex + 1 < folder.count ? folder.get(currentIndex + 1, "filePath") : currentIndex > 0 ? folder.get(currentIndex - 1, "filePath") : "";
         trasher.command = ["gio", "trash", "--", trashPath];
         trashPath = "";
@@ -856,7 +864,7 @@ FloatingWindow {
         opened: viewer.trashPath !== ""
         visible: opened
         title: "Move image to trash?"
-        supportingText: "This moves the original to the trash, never deletes it permanently." + (viewer.unexportedEdits ? " Unexported edits will be lost." : "")
+        supportingText: (viewer.isClipboardImage(viewer.trashPath) ? "This moves the clipboard image to private session trash, recoverable until logout." : "This moves the original to the trash, never deletes it permanently.") + (viewer.unexportedEdits ? " Unexported edits will be lost." : "")
         onRejected: viewer.trashPath = ""
         // Return defaults to cancellation, not a destructive action.
         onAccepted: viewer.trashPath = ""
@@ -868,7 +876,7 @@ FloatingWindow {
         }
         actions: [
             DButton { text: "Cancel"; variant: "text"; onClicked: viewer.trashPath = "" },
-            DButton { text: "Move to trash"; danger: true; Accessible.name: "Confirm move to trash"; onClicked: viewer.confirmTrash() }
+            DButton { objectName: "confirmTrashButton"; text: "Move to trash"; danger: true; Accessible.name: "Confirm move to trash"; onClicked: viewer.confirmTrash() }
         ]
     }
 

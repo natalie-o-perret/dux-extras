@@ -1,4 +1,5 @@
 import base64
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import unquote
 import zlib
 
 from PIL import Image, ImageChops, ImageStat
@@ -33,7 +35,7 @@ desktop = (package / "share/applications/local.dux.images.desktop").read_text()
 assert "\nName=Images\n" in desktop
 mime_types = next(line.removeprefix("MimeType=") for line in desktop.splitlines() if line.startswith("MimeType=")).split(";")
 assert {"image/x-xbitmap", "image/x-xpixmap"} <= set(mime_types)
-with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get("TMPDIR")) as temporary:
+with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get("TMPDIR")) as temporary, ExitStack() as cleanup:
     root = Path(temporary)
     images = root / "images #%? \u00fc"
     images.mkdir()
@@ -109,8 +111,12 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
     (fakebin / "wl-paste").chmod(0o755)
     original = {p: hashlib.sha256(p.read_bytes()).digest() for p in root.rglob("*") if p.is_file()}
 
-    runtime = root / "runtime"
-    runtime.mkdir(mode=0o700)
+    # A real runtime directory is tmpfs, unlike the home/trash filesystem.
+    if Path("/dev/shm").is_dir() and os.access("/dev/shm", os.W_OK) and Path("/dev/shm").stat().st_dev != root.stat().st_dev:
+        runtime = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="dux-images-check-", dir="/dev/shm")))
+    else:
+        runtime = root / "runtime"
+        runtime.mkdir(mode=0o700)
     env = {
         **os.environ,
         "HOME": str(root),
@@ -178,6 +184,16 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
         assert result.returncode == 0 and "DUX_IMAGES_TEST_PASS" in output and "DUX_IMAGES_TEST_FAIL" not in output, output
         assert not any(error in output for error in ("TypeError:", "ReferenceError:", "Binding loop", "Unable to assign", "Cannot assign")), output
         print(f"QML integration checks passed at {scale}x display scaling")
+        session_trash = runtime / "dux-images/trash/Trash"
+        clipboard_trash = list((session_trash / "files").glob("clipboard-*.png"))
+        assert len(clipboard_trash) == (1 if scale == "1" else 2)
+        assert session_trash.stat().st_mode & 0o777 == 0o700
+        for path in clipboard_trash:
+            assert path.read_bytes() == clipboard_source.read_bytes()
+            info = (session_trash / "info" / (path.name + ".trashinfo")).read_text()
+            source = Path(unquote(next(line.removeprefix("Path=") for line in info.splitlines() if line.startswith("Path="))))
+            assert source.parent == clipboard_folder and not source.exists()
+        print("Clipboard confirmation and recoverable session-trash checks passed" + (" across filesystems" if runtime.stat().st_dev != root.stat().st_dev else ""))
         exports = root / f"exports-{scale}"
         with Image.open(exports / "baseline.png") as baseline:
             assert baseline.format == "PNG" and baseline.size == pixels.size
