@@ -1,10 +1,20 @@
 {
-  description = "Dux Shell plugins: Dux Secrets and Dux Animations";
+  description = "Dux Shell extras: plugins and apps";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/9fbb54b33e91ee4ca368e35a78e0613c720600b3";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/9fbb54b33e91ee4ca368e35a78e0613c720600b3";
+    dux-qml-common = {
+      url = "github:duxlabs-dev/dux-qml-common/0877466a25b8e191a865bf75d0e500de6351ae04";
+      flake = false;
+    };
+  };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      dux-qml-common,
+    }:
     let
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
       python = pkgs.python3.withPackages (ps: [
@@ -68,6 +78,8 @@
           mkdir -p "$out/share/dms/plugins"
           cp -r ${./plugins/duxAnimations} "$out/share/dms/plugins/duxAnimations"
         '';
+
+        dux-images = pkgs.callPackage ./apps/dux-images { dcommon = dux-qml-common; };
       };
 
       devShells.x86_64-linux.default = pkgs.mkShell {

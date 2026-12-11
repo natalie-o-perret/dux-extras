@@ -24,3 +24,17 @@ Rotation only changes the view. Files are never saved, deleted or modified. At 1
 This first version displays still images, including the first frame of GIFs. RAW/HEIC, image editing and tiled decoding are out of scope. Qt's 128 MiB decoded-image allocation limit protects against oversized images.
 
 The package runs the checks in `tests/check.py` during its Nix build, including headless QML integration checks.
+
+## Run without Nix
+
+You need Quickshell and the Qt 6 image formats and SVG plugins. Images uses the
+shared Dux components from `dux-qml-common`:
+
+```sh
+git clone https://github.com/duxlabs-dev/dux-qml-common
+ln -s "$PWD/dux-qml-common/DCommon" apps/dux-images/DCommon
+DIMAGES_FILE="$HOME/Pictures/photo.png" quickshell -p apps/dux-images
+```
+
+`DIMAGES_FILE` takes an absolute image path and `DIMAGES_FOLDER` a folder. The
+`dimages` launcher in the Nix package sets them for you.

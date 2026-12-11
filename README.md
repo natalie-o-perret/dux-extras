@@ -1,34 +1,47 @@
-# Dux plugins
+# Dux extras
 
-Plugins for [Dux Shell](https://github.com/duxlabs-dev/dux-shell).
+Plugins and apps for [Dux Shell](https://github.com/duxlabs-dev/dux-shell).
+
+## Plugins
 
 | Plugin | What it does |
 | --- | --- |
-| [Dux Secrets](duxSecrets) | Bar popout with an authenticator, your keyrings and your certificates |
-| [Dux Animations](duxAnimations) | Rose portal on monitor focus and flames along window movement edges |
+| [Dux Secrets](plugins/duxSecrets) | Bar popout with an authenticator, your keyrings and your certificates |
+| [Dux Animations](plugins/duxAnimations) | Rose portal on monitor focus and flames along window movement edges |
 
-## Install
-
-Each folder is a complete plugin. Install it from the Dux plugin browser, or copy
+Each plugin folder is complete. Install it from the Dux plugin browser, or copy
 the folder to `~/.config/dms/plugins/`. Check the plugin's README for its
 dependencies.
 
-With Nix, the flake has a package per plugin: `dux-secrets` and `dux-animations`.
-Each one installs its plugin under `share/dms/plugins/<id>`.
+## Apps
+
+| App | What it does |
+| --- | --- |
+| [Images](apps/dux-images) | Image viewer: open an image or browse a folder, images are never modified |
+
+## Nix
+
+The flake has a package per plugin and app: `dux-secrets`, `dux-animations` and
+`dux-images`. Plugins install under `share/dms/plugins/<id>`.
+
+```nix
+inputs.dux-extras.url = "github:natalie-o-perret/dux-extras";
+```
 
 ## Checks
 
 ```sh
-nix develop --command ruff check duxSecrets tests
-nix develop --command env PYTHONPATH=duxSecrets python -m unittest discover -s tests -v
-nix build .#dux-secrets .#dux-animations
-nix develop --command env PYTHONPATH=duxSecrets \
+nix develop --command ruff check plugins/duxSecrets tests
+nix develop --command env PYTHONPATH=plugins/duxSecrets python -m unittest discover -s tests -v
+nix build .#dux-secrets .#dux-animations .#dux-images
+nix develop --command env PYTHONPATH=plugins/duxSecrets \
   DUX_SECRETS_HELPER="$PWD/result/bin/dux-secrets-helper" \
   DUX_AUTHENTICATOR_HELPER="$PWD/result/bin/dux-authenticator-helper" \
   python tests/integration.py
 nix develop --command python tests/wayland_smoke.py /path/to/dms/quickshell
 ```
 
+`tests/` covers Dux Secrets. Images runs its own checks during `nix build .#dux-images`.
 The integration test starts GNOME Keyring on a private session bus with a
 temporary home. Never run mutation tests against your real provider.
 The Wayland test uses a separate headless compositor and synthetic values.
