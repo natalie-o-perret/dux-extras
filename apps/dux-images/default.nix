@@ -1,30 +1,53 @@
 {
   lib,
-  stdenvNoCC,
+  stdenv,
   makeWrapper,
   bash,
   coreutils,
   gnugrep,
   wl-clipboard,
+  glib,
+  pkg-config,
+  xvfb-run,
+  mesa,
   python3,
   quickshell,
   qt6,
   dcommon,
 }:
 
-stdenvNoCC.mkDerivation {
+stdenv.mkDerivation {
   pname = "dux-images";
   version = "0.1.0";
   src = ./.;
-  nativeBuildInputs = [ makeWrapper ];
-  nativeInstallCheckInputs = [ python3 ];
-  dontBuild = true;
+  nativeBuildInputs = [
+    makeWrapper
+    pkg-config
+    qt6.qtshadertools
+  ];
+  buildInputs = [ qt6.qtbase ];
+  dontWrapQtApps = true;
+  nativeInstallCheckInputs = [
+    (python3.withPackages (ps: [ ps.pillow ]))
+    xvfb-run
+    glib
+  ];
+  buildPhase = ''
+    runHook preBuild
+    c++ -std=c++17 -Wall -Wextra -Werror export-image.cpp -o export-image $(pkg-config --cflags --libs Qt6Gui)
+    qsb --glsl '100 es,120,150' --hlsl 50 --msl 12 -o edits.frag.qsb edits.frag
+    runHook postBuild
+  '';
 
   installPhase = ''
     runHook preInstall
     qml="$out/share/dux-images"
     mkdir -p "$qml" "$out/bin" "$out/share/applications"
     cp *.qml "$qml/"
+    cp edits.frag.qsb "$qml/"
+    install -m755 export-image "$qml/export-image"
+    wrapProgram "$qml/export-image" \
+      --prefix QT_PLUGIN_PATH : '${qt6.qtimageformats}/${qt6.qtbase.qtPluginPrefix}'
     ln -s ${dcommon}/DCommon "$qml/DCommon"
     cp tests/shell.qml "$qml/tests.qml"
     install -m755 dimages "$out/bin/dimages"
@@ -42,6 +65,7 @@ stdenvNoCC.mkDerivation {
       --suffix PATH : ${
         lib.makeBinPath [
           wl-clipboard
+          glib
           coreutils
           gnugrep
         ]
@@ -70,7 +94,11 @@ stdenvNoCC.mkDerivation {
   doInstallCheck = true;
   installCheckPhase = ''
     runHook preInstallCheck
-    ${python3}/bin/python3 tests/check.py "$out" ${quickshell}/bin/quickshell
+    export LIBGL_ALWAYS_SOFTWARE=1
+    export LIBGL_DRIVERS_PATH=${mesa}/lib/dri
+    export LD_LIBRARY_PATH=${lib.makeLibraryPath [ mesa ]}
+    export __EGL_VENDOR_LIBRARY_FILENAMES=${mesa}/share/glvnd/egl_vendor.d/50_mesa.json
+    xvfb-run -s '-screen 0 1280x1024x24' python3 tests/check.py "$out" ${quickshell}/bin/quickshell
     runHook postInstallCheck
   '';
 
