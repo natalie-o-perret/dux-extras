@@ -17,6 +17,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import pkcs12
 
+from . import piv
 from .auth_bridge import export_file, read_file
 from .bridge import MAX_REQUEST, RequestError, parse_json
 
@@ -72,7 +73,7 @@ def sources():
                         "path": str(folder),
                     }
                 )
-    return found
+    return found + piv.sources()
 
 
 def system_items(source):
@@ -154,7 +155,9 @@ def nss_items(source):
 
 
 def items(source):
-    return {"system": system_items, "files": file_items, "nss": nss_items}[source["kind"]](source)
+    return {"system": system_items, "files": file_items, "nss": nss_items, "piv": piv.items}[
+        source["kind"]
+    ](source)
 
 
 def common_name(name):
@@ -167,8 +170,10 @@ def common_name(name):
 
 def describe(source, cert, extra):
     digest = hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+    exportable = bool(extra.get("key") or extra.get("nss_key"))
+    slot = extra.get("slot", "")
     return {
-        "id": source["id"] + "#" + digest,
+        "id": source["id"] + "#" + (slot + "#" if slot else "") + digest,
         "source": source["id"],
         "sha256": digest,
         "label": extra.get("nickname") or common_name(cert.subject),
@@ -176,26 +181,38 @@ def describe(source, cert, extra):
         "issuer": cert.issuer.rfc4514_string(),
         "not_before": cert.not_valid_before_utc.isoformat(),
         "not_after": cert.not_valid_after_utc.isoformat(),
-        "has_key": bool(extra.get("key") or extra.get("nss_key")),
+        "has_key": extra.get("has_key", exportable),
+        "can_export_key": exportable,
+        "key_status": extra.get("key_status", "Available" if exportable else "Not available"),
+        "slot": slot,
     }
 
 
 def list_all():
     found, certificates = [], []
-    for source in sources():
+    discovered = sources()
+    for source in discovered:
         public = {key: source[key] for key in ("id", "label", "kind")}
         try:
             seen = set()
             for cert, extra in items(source):
                 entry = describe(source, cert, extra)
-                if entry["sha256"] not in seen:
-                    seen.add(entry["sha256"])
+                if entry["id"] not in seen:
+                    seen.add(entry["id"])
                     certificates.append(entry)
-        except (OSError, ValueError, RequestError, sqlite3.Error):
+        except (OSError, ValueError, RequestError, sqlite3.Error) as exc:
             # Never echo file contents or paths from errors. The source still shows as unreadable.
-            public["error"] = True
+            public["error"] = (
+                str(exc)
+                if source["kind"] == "piv" and isinstance(exc, RequestError)
+                else "Could not read " + source["label"] + "."
+            )
         found.append(public)
-    return {"sources": found, "certificates": certificates}
+    return {
+        "sources": found,
+        "certificates": certificates,
+        "devices": [source["id"] for source in discovered if source["kind"] == "piv"],
+    }
 
 
 def nss_pkcs12(folder, nickname, password):
@@ -232,12 +249,17 @@ def export(request):
     source = next((s for s in sources() if s["id"] == request.get("source")), None)
     if source is None:
         raise RequestError("This store is gone. Refresh the list.")
+    if source["kind"] == "piv" and request.get("format") == "p12":
+        raise RequestError(
+            "YubiKey private keys cannot be exported. Export the certificate as PEM."
+        )
     found = next(
         (
             (cert, extra)
             for cert, extra in items(source)
             if hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
             == request.get("sha256")
+            and extra.get("slot", "") == request.get("slot", "")
         ),
         None,
     )
@@ -272,6 +294,8 @@ def dispatch(request):
     action = request.get("action") if isinstance(request, dict) else None
     if action == "list":
         return list_all()
+    if action == "devices":
+        return {"devices": [source["id"] for source in piv.sources()]}
     if action == "export":
         return export(request)
     raise RequestError("Unsupported certificate action.")

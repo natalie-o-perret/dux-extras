@@ -21,6 +21,9 @@ Item {
     property var response: null
     property int epoch: 0
     property int workerEpoch: -1
+    property int probeEpoch: -1
+    property string deviceState: ""
+    property string discoveryError: ""
     signal completed(string operation)
 
     function refresh() {
@@ -64,10 +67,10 @@ Item {
         }
         if (action === "list") {
             sources = reply.result.sources;
+            deviceState = JSON.stringify(reply.result.devices);
             // Certificates with a private key first, then personal stores before the system roots.
             certificates = reply.result.certificates.sort((a, b) => (b.has_key - a.has_key) || ((a.source === "system") - (b.source === "system")) || a.label.localeCompare(b.label));
-            const unreadable = sources.filter(source => source.error).map(source => source.label);
-            status = unreadable.length ? "Could not read: " + unreadable.join(", ") : "";
+            status = sources.filter(source => source.error).map(source => source.error).join(" ");
             return;
         }
         status = reply.result.message;
@@ -80,12 +83,15 @@ Item {
             refresh();
         } else {
             worker.running = false;
+            probe.running = false;
             pending = null;
             response = null;
             sources = [];
             certificates = [];
             error = "";
             status = "";
+            deviceState = "";
+            discoveryError = "";
         }
     }
 
@@ -115,6 +121,55 @@ Item {
             onRead: _ => {}
         }
         onExited: root.finish()
+    }
+    Process {
+        id: probe
+        workingDirectory: root.pluginDir
+        command: root.helperCommand
+        stdinEnabled: true
+        onStarted: {
+            if (root.active && root.probeEpoch === root.epoch)
+                write('{"action":"devices"}\n');
+        }
+        stdout: SplitParser {
+            onRead: data => {
+                if (!root.active || root.probeEpoch !== root.epoch)
+                    return;
+                try {
+                    const reply = JSON.parse(data);
+                    if (!reply.ok)
+                        throw new Error();
+                    root.discoveryError = "";
+                    if (!root.busy && JSON.stringify(reply.result.devices) !== root.deviceState)
+                        root.refresh();
+                } catch (_) {
+                    root.discoveryError = "YubiKey autodetection failed. Refresh to retry.";
+                }
+            }
+        }
+        stderr: SplitParser {
+            onRead: _ => {}
+        }
+    }
+    Timer {
+        // shortcut: polling can miss same-reader swaps between checks, use PC/SC events if that matters.
+        interval: 2000
+        running: root.active && !root.busy
+        repeat: true
+        onTriggered: {
+            if (!probe.running) {
+                root.probeEpoch = root.epoch;
+                probe.running = true;
+            }
+        }
+    }
+    Timer {
+        interval: 10000
+        running: probe.running
+        onTriggered: {
+            probe.running = false;
+            root.discoveryError = "YubiKey autodetection timed out. Refresh to retry.";
+        }
     }
     Timer {
         interval: 90000

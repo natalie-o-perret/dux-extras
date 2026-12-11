@@ -53,6 +53,9 @@ class CertificateTests(unittest.TestCase):
         environment = patch.dict(os.environ, HOME=str(self.home))
         environment.start()
         self.addCleanup(environment.stop)
+        devices = patch.object(certs.piv, "list_devices", return_value=[])
+        devices.start()
+        self.addCleanup(devices.stop)
         self.cert, self.key = synthetic_cert("Synthetic client")
         root, _ = synthetic_cert("Synthetic root")
         bundle = self.home / "bundle.crt"
@@ -73,7 +76,9 @@ class CertificateTests(unittest.TestCase):
 
     def test_lists_linked_files_with_their_key_and_system_roots_without(self):
         self.assertTrue(self.entry("Synthetic client")["has_key"])
+        self.assertTrue(self.entry("Synthetic client")["can_export_key"])
         self.assertFalse(self.entry("Synthetic root")["has_key"])
+        self.assertFalse(self.entry("Synthetic root")["can_export_key"])
 
     def test_exports_pem_and_passphrase_protected_p12_without_overwriting(self):
         entry = self.entry("Synthetic client")

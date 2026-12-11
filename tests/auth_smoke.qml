@@ -37,6 +37,7 @@ ShellRoot {
             property bool renamed: false
             property int copyStage: 0
             property var certificatesPanel: null
+            property int certificateStage: 0
             function field(name, parent = panel) {
                 if (parent.objectName === name)
                     return parent;
@@ -208,13 +209,33 @@ ShellRoot {
                             content.tab = 2;
                             return;
                         }
-                        if (certificatesPanel.store.certificates.length !== 2)
-                            return;
                         if (keyringsPanel.panelActive || keyringsPanel.store.item)
                             throw new Error("Switching to Certificates retained Vault state");
-                        certificatesPanel.openId = certificatesPanel.store.certificates[0].id;
-                        if (!certificatesPanel.selected?.has_key)
-                            throw new Error("Certificates with a private key were not listed first");
+                        if (certificateStage === 0) {
+                            if (certificatesPanel.store.certificates.length !== 2)
+                                return;
+                            certificatesPanel.openId = certificatesPanel.store.certificates[0].id;
+                            if (!certificatesPanel.selected?.has_key || !field("certificateKeyExport", certificatesPanel).visible)
+                                throw new Error("Exportable certificates were not listed first or lost key export");
+                            field("certificatePassword", certificatesPanel).text = "synthetic passphrase";
+                            certificateStage++;
+                            return;
+                        }
+                        if (certificateStage === 1) {
+                            const hardware = certificatesPanel.store.certificates.find(entry => entry.slot === "9a");
+                            if (!hardware)
+                                return;
+                            certificatesPanel.openId = hardware.id;
+                            certificatesPanel.sourceFilter = hardware.source;
+                            if (field("certificateKeyExport", certificatesPanel).visible || field("certificatePassword", certificatesPanel).text)
+                                throw new Error("Hardware certificate exposed key export or retained a passphrase");
+                            certificateStage++;
+                            return;
+                        }
+                        if (certificatesPanel.store.certificates.length !== 2)
+                            return;
+                        if (certificatesPanel.openId || certificatesPanel.selected || certificatesPanel.sourceFilter !== "all")
+                            throw new Error("Unplugging retained a hardware certificate or its store filter");
                         popout.shouldBeVisible = false;
                         if (certificatesPanel.panelActive || certificatesPanel.store.certificates.length || certificatesPanel.openId || content.tab !== 0)
                             throw new Error("Closing the popout retained Certificates state or tab");

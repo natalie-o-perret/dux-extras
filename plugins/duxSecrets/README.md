@@ -35,6 +35,15 @@ repair are not included.
   encrypted with your passphrase. Keys never reach the UI. Exports never overwrite
 - NSS key exports use `pk12util` with the passphrase on an inherited pipe. A
   browser profile with a primary password must export from the browser instead
+- Automatically discovers USB YubiKeys with an enabled smart-card interface.
+  While Certificates is open, insertion/removal is checked every two seconds.
+  Each key is a store, with PIV slot numbers in the list and details
+- Reads PIV certificates and exports their public PEM, never their private keys.
+  Matching slot-key metadata is shown when supported, otherwise key presence is
+  unknown. Discovery never verifies a PIN, signs, changes a device or stops agents
+- Missing Python support or an unavailable PC/SC service appears as an unreadable
+  YubiKey store. No connected smart-card YubiKey simply adds no store. Busy or
+  disabled PIV stores can be retried with Refresh. NFC, OATH and FIDO are not included
 
 ## Authenticator
 
@@ -84,6 +93,8 @@ You can also copy it there yourself. Then install from your distro:
 - `wl-clipboard`
 - `zbar`, only to import QR images or scan with a camera
 - NSS tools (`pk12util`), only to export browser keys as `.p12`
+- `yubikey-manager` with its Python modules and a running PC/SC service (`pcscd`),
+  only for YubiKey PIV certificates. The plugin does not enable device interfaces
 
 If a Python module is missing, the plugin says which ones to install.
 
@@ -109,6 +120,11 @@ in {
 
 Rebuild, then add **Secrets** to the bar in Dux settings. If Dux still has an old
 plugin folder cached, restart `dms.service` once.
+
+The Nix package includes YubiKey Python support. Enable the host's smart-card
+service separately if needed, for example `services.pcscd.enable = true;` on NixOS.
+Physical hotplug and coexistence with other smart-card applications still need
+real-device validation.
 
 ### Shortcut
 
