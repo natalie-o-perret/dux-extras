@@ -40,7 +40,7 @@ PluginComponent {
             "direction": direction || ""
         });
         if (!sigilWindow) {
-            console.warn("[MonitorSigils] Failed to create overlay for", output);
+            console.warn("[DuxAnimations] Failed to create overlay for", output);
             return false;
         }
         return true;
@@ -173,7 +173,7 @@ PluginComponent {
     }
 
     IpcHandler {
-        target: "monitor-sigils"
+        target: "dux-animations"
 
         function bloom(): string {
             return root.bloom(NiriService.currentOutput) ? "OK" : "ERROR";
@@ -212,7 +212,7 @@ PluginComponent {
             visible: true
             color: "transparent"
 
-            WlrLayershell.namespace: "dms:monitor-sigils"
+            WlrLayershell.namespace: "dms:dux-animations"
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.exclusiveZone: -1
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None

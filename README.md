@@ -5,7 +5,7 @@ Plugins for [Dux Shell](https://github.com/duxlabs-dev/dux-shell).
 | Plugin | What it does |
 | --- | --- |
 | [Dux Secrets](duxSecrets) | Bar popout with an authenticator, your keyrings and your certificates |
-| [Monitor Sigils](monitorSigils) | Rose portal on monitor focus and flames along window movement edges |
+| [Dux Animations](duxAnimations) | Rose portal on monitor focus and flames along window movement edges |
 
 ## Install
 
@@ -13,7 +13,7 @@ Each folder is a complete plugin. Install it from the Dux plugin browser, or cop
 the folder to `~/.config/dms/plugins/`. Check the plugin's README for its
 dependencies.
 
-With Nix, the flake has a package per plugin: `dux-secrets` and `monitor-sigils`.
+With Nix, the flake has a package per plugin: `dux-secrets` and `dux-animations`.
 Each one installs its plugin under `share/dms/plugins/<id>`.
 
 ## Checks
@@ -21,7 +21,7 @@ Each one installs its plugin under `share/dms/plugins/<id>`.
 ```sh
 nix develop --command ruff check duxSecrets tests
 nix develop --command env PYTHONPATH=duxSecrets python -m unittest discover -s tests -v
-nix build .#dux-secrets .#monitor-sigils
+nix build .#dux-secrets .#dux-animations
 nix develop --command env PYTHONPATH=duxSecrets \
   DUX_SECRETS_HELPER="$PWD/result/bin/dux-secrets-helper" \
   DUX_AUTHENTICATOR_HELPER="$PWD/result/bin/dux-authenticator-helper" \

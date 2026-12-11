@@ -1,4 +1,4 @@
-# Monitor Sigils
+# Dux Animations
 
 A Dux Shell daemon plugin. It shows a rose portal when the focus moves to another
 monitor and magical flames along the edges windows move across.

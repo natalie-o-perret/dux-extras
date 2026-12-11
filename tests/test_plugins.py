@@ -12,7 +12,7 @@ class PluginTests(unittest.TestCase):
     def test_each_folder_is_an_installable_plugin(self):
         for folder, plugin_id, component in (
             ("duxSecrets", "duxSecrets", "Secrets.qml"),
-            ("monitorSigils", "monitorSigils", "MonitorSigils.qml"),
+            ("duxAnimations", "duxAnimations", "DuxAnimations.qml"),
         ):
             with self.subTest(plugin=plugin_id):
                 manifest = json.loads((ROOT / folder / "plugin.json").read_text())

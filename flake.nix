@@ -1,5 +1,5 @@
 {
-  description = "Dux Shell plugins: Dux Secrets and Monitor Sigils";
+  description = "Dux Shell plugins: Dux Secrets and Dux Animations";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/9fbb54b33e91ee4ca368e35a78e0613c720600b3";
 
@@ -64,9 +64,9 @@
           };
         };
 
-        monitor-sigils = pkgs.runCommand "monitor-sigils" { } ''
+        dux-animations = pkgs.runCommand "dux-animations" { } ''
           mkdir -p "$out/share/dms/plugins"
-          cp -r ${./monitorSigils} "$out/share/dms/plugins/monitorSigils"
+          cp -r ${./duxAnimations} "$out/share/dms/plugins/duxAnimations"
         '';
       };
 
