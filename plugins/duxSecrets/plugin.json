@@ -1,0 +1,12 @@
+{
+  "id": "duxSecrets",
+  "name": "Secrets",
+  "description": "Local OTP codes and system keyrings in one bar popout",
+  "version": "0.3.0",
+  "author": "Natalie Perret",
+  "type": "widget",
+  "capabilities": ["dankbar-widget"],
+  "component": "./Secrets.qml",
+  "icon": "key",
+  "requires_dms": ">=2.0.0"
+}

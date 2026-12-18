@@ -1,0 +1,577 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Common
+import qs.Services
+import qs.DCommon.Widgets
+import qs.Modules.Plugins
+import "./components"
+
+PluginComponent {
+    id: root
+
+    readonly property int pollSeconds: parseInt(pluginData.pollSeconds) || 5
+    readonly property string copyPreference: pluginData.copyField || "ip"
+    readonly property bool showOffline: pluginData.showOffline === undefined ? true : pluginData.showOffline === true
+    readonly property bool autoAccept: pluginData.autoAccept === true
+    readonly property string downloadDir: pluginData.downloadDir || ""
+
+    readonly property string statusText: {
+        if (TailscaleService.tailscaleMissing)
+            return "Tailscale is not installed";
+        if (TailscaleService.operatorMissing)
+            return "Operator access required";
+        if (TailscaleService.needsLogin)
+            return "Login required";
+        if (TailscaleService.daemonDown)
+            return "tailscaled is not running";
+        if (!TailscaleService.isRunning)
+            return TailscaleService.stateLabel;
+        let s = TailscaleService.detailConsumers > 0 && TailscaleService.peersReady
+            ? TailscaleService.onlineCount + " of " + TailscaleService.deviceCount + " online"
+            : TailscaleService.stateLabel;
+        if (TailscaleService.activeExitNode)
+            s += " • exit: " + TailscaleService.activeExitNode.name;
+        return s;
+    }
+
+    Binding {
+        target: TailscaleService
+        property: "pollIntervalMs"
+        value: root.pollSeconds * 1000
+    }
+
+    Binding {
+        target: TailscaleService
+        property: "copyField"
+        value: root.copyPreference
+    }
+
+    Binding {
+        target: TailscaleService
+        property: "autoAccept"
+        value: root.autoAccept
+    }
+
+    Binding {
+        target: TailscaleService
+        property: "downloadDir"
+        value: root.downloadDir
+    }
+
+    // Persist which account was last active so the popout can still show it as
+    // selected after a restart while logged out (Tailscale stops marking any
+    // profile active once it needs login). Seed the service's fallback from
+    // settings before any account goes active this session.
+    onPluginDataChanged: {
+        if (pluginData && pluginData.lastAccount && !TailscaleService.lastActiveAccount)
+            TailscaleService.lastActiveAccount = pluginData.lastAccount;
+    }
+
+    Connections {
+        target: TailscaleService
+        function onActiveAccountChanged() {
+            const id = TailscaleService.activeAccount?.id;
+            if (id && root.pluginService && root.pluginData.lastAccount !== id)
+                root.pluginService.savePluginData(root.pluginId, "lastAccount", id);
+        }
+    }
+
+    // Control center tile
+    ccWidgetIcon: "apps"
+    ccWidgetPrimaryText: "Dux Tailscale"
+    ccWidgetSecondaryText: statusText
+    ccWidgetIsActive: TailscaleService.isRunning
+    ccWidgetIsToggle: true
+    onCcWidgetToggled: TailscaleService.toggleConnection()
+
+    popoutWidth: 420
+
+    function openManager(tab) {
+        if (tab !== undefined)
+            managerModal.currentTab = tab;
+        closePopout();
+        managerModal.open();
+    }
+
+    function openSend(device) {
+        if (!device)
+            return;
+        closePopout();
+        sendModal.stagedFiles = [];
+        sendModal.targetDevice = device;
+        sendModal.open();
+    }
+
+    TailscaleManagerModal {
+        id: managerModal
+        onSendRequested: device => root.openSend(device)
+        onSshRequested: device => root.openSsh(device)
+    }
+
+    SendFilesModal {
+        id: sendModal
+    }
+
+    function openSsh(device) {
+        if (TailscaleService.openSsh(device)) {
+            closePopout();
+            managerModal.close();
+        }
+    }
+
+    IpcHandler {
+        target: "duxTailscale"
+
+        function toggle(): string {
+            TailscaleService.toggleConnection();
+            return TailscaleService.backendState;
+        }
+
+        function manager(): string {
+            root.openManager();
+            return "opened";
+        }
+
+        function managertab(tab: string): string {
+            root.openManager(parseInt(tab) || 0);
+            return "opened";
+        }
+
+        function managerclose(): string {
+            managerModal.close();
+            return "closed";
+        }
+
+        function popout(): string {
+            root.triggerPopout();
+            return "toggled";
+        }
+
+        function status(): string {
+            return root.statusText;
+        }
+
+        function operator(): string {
+            return JSON.stringify({
+                operatorMissing: TailscaleService.operatorMissing,
+                detectedUser: Quickshell.env("USER") || Quickshell.env("LOGNAME") || ""
+            });
+        }
+
+        function dns(): string {
+            return JSON.stringify({
+                acceptDns: TailscaleService.acceptDns,
+                magicDnsEnabled: TailscaleService.magicDnsEnabled,
+                magicDnsSuffix: TailscaleService.magicDnsSuffix,
+                selfDnsName: TailscaleService.dnsSelfName,
+                searchDomains: TailscaleService.dnsSearchDomains,
+                splitDns: TailscaleService.dnsSplitRoutes
+            });
+        }
+    }
+
+    horizontalBarPill: Component {
+        Item {
+            implicitWidth: barIcon.width
+            implicitHeight: barIcon.height
+            anchors.verticalCenter: parent.verticalCenter
+
+            TailscaleLogo {
+                id: barIcon
+                anchors.centerIn: parent
+                size: root.iconSizeLarge - 4
+                connected: TailscaleService.isRunning && !TailscaleService.operatorMissing
+                dotColor: Theme.widgetIconColor
+            }
+
+            DIcon {
+                visible: TailscaleService.activeExitNode !== null
+                name: "shield"
+                filled: true
+                size: barIcon.size * 0.5
+                color: Theme.primary
+                anchors.right: barIcon.right
+                anchors.bottom: barIcon.bottom
+                anchors.rightMargin: -2
+                anchors.bottomMargin: -2
+            }
+
+            DIcon {
+                visible: TailscaleService.needsLogin || TailscaleService.daemonDown || TailscaleService.operatorMissing || TailscaleService.tailscaleMissing
+                name: "priority_high"
+                filled: true
+                size: barIcon.size * 0.55
+                color: Theme.error
+                anchors.right: barIcon.right
+                anchors.top: barIcon.top
+                anchors.rightMargin: -3
+                anchors.topMargin: -2
+            }
+        }
+    }
+
+    verticalBarPill: Component {
+        Item {
+            implicitWidth: barIconV.width
+            implicitHeight: barIconV.height
+            anchors.horizontalCenter: parent.horizontalCenter
+
+            TailscaleLogo {
+                id: barIconV
+                anchors.centerIn: parent
+                size: root.iconSizeLarge
+                connected: TailscaleService.isRunning && !TailscaleService.operatorMissing
+                dotColor: Theme.widgetIconColor
+            }
+
+            DIcon {
+                visible: TailscaleService.activeExitNode !== null
+                name: "shield"
+                filled: true
+                size: barIconV.size * 0.5
+                color: Theme.primary
+                anchors.right: barIconV.right
+                anchors.bottom: barIconV.bottom
+                anchors.rightMargin: -2
+                anchors.bottomMargin: -2
+            }
+
+            DIcon {
+                visible: TailscaleService.needsLogin || TailscaleService.daemonDown || TailscaleService.operatorMissing || TailscaleService.tailscaleMissing
+                name: "priority_high"
+                filled: true
+                size: barIconV.size * 0.55
+                color: Theme.error
+                anchors.right: barIconV.right
+                anchors.top: barIconV.top
+                anchors.rightMargin: -3
+                anchors.topMargin: -2
+            }
+        }
+    }
+
+    popoutContent: Component {
+        PopoutComponent {
+            id: popout
+
+            readonly property bool detailsVisible: parentPopout?.shouldBeVisible ?? false
+            onDetailsVisibleChanged: {
+                if (detailsVisible) {
+                    TailscaleService.acquireDetails();
+                    searchFocus.start();
+                } else {
+                    deviceBrowser.resetSearch();
+                    TailscaleService.releaseDetails();
+                }
+            }
+            Component.onDestruction: {
+                if (detailsVisible)
+                    TailscaleService.releaseDetails();
+            }
+
+            Timer {
+                id: searchFocus
+                interval: 0
+                onTriggered: {
+                    if (popout.detailsVisible && !popout.locked)
+                        deviceBrowser.focusSearch();
+                }
+            }
+
+            // Without operator rights every control here would fail, so the
+            // popout shows only the OperatorWarning until access is granted.
+            readonly property bool locked: TailscaleService.operatorMissing
+
+            headerText: "Dux Tailscale"
+            detailsText: root.statusText
+            showCloseButton: true
+
+            headerActions: Component {
+                Row {
+                    spacing: Theme.spacingXS
+
+                    DActionButton {
+                        // Manual Taildrop pull is the fallback when auto-accept is
+                        // off. Hidden once auto-accept handles receiving, and when
+                        // the tailnet doesn't have file sharing enabled.
+                        visible: TailscaleService.fileSharingEnabled && !root.autoAccept
+                        iconName: "download"
+                        iconColor: Theme.surfaceVariantText
+                        buttonSize: 28
+                        tooltipText: "Check for incoming files"
+                        tooltipSide: "bottom"
+                        onClicked: TailscaleService.receiveFiles()
+                    }
+
+                    DActionButton {
+                        iconName: "refresh"
+                        iconColor: Theme.surfaceVariantText
+                        buttonSize: 28
+                        tooltipText: "Refresh"
+                        tooltipSide: "bottom"
+                        onClicked: TailscaleService.refresh()
+                    }
+
+                    DActionButton {
+                        iconName: "settings"
+                        iconColor: Theme.surfaceVariantText
+                        buttonSize: 28
+                        tooltipText: "Plugin settings"
+                        tooltipSide: "bottom"
+                        onClicked: {
+                            root.closePopout();
+                            PopoutService.openSettingsWithTab("plugins");
+                        }
+                    }
+                }
+            }
+
+            Column {
+                width: parent.width
+                spacing: Theme.spacingM
+
+                OperatorWarning {
+                    visible: popout.locked
+                    width: parent.width
+                }
+
+                // Connection card
+                StyledRect {
+                    visible: !popout.locked
+                    width: parent.width
+                    height: 64
+                    radius: Theme.cornerRadius
+                    color: Theme.surfaceContainerHigh
+
+                    Column {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacingM
+                        anchors.right: connControls.left
+                        anchors.rightMargin: Theme.spacingM
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 1
+
+                        StyledText {
+                            text: TailscaleService.stateLabel
+                            font.weight: Font.Medium
+                        }
+
+                        StyledText {
+                            width: parent.width
+                            elide: Text.ElideRight
+                            text: TailscaleService.currentTailnet || "Tailscale VPN"
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceVariantText
+                        }
+                    }
+
+                    Item {
+                        id: connControls
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacingM
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: TailscaleService.needsLogin ? loginBtn.width : connToggle.width
+                        height: parent.height
+
+                        DToggle {
+                            id: connToggle
+                            visible: !TailscaleService.needsLogin
+                            anchors.centerIn: parent
+                            hideText: true
+                            checked: TailscaleService.isRunning
+                            toggling: TailscaleService.busy
+                            enabled: !TailscaleService.daemonDown && !TailscaleService.operatorMissing && !TailscaleService.tailscaleMissing
+                            onToggled: TailscaleService.toggleConnection()
+                        }
+
+                        DButton {
+                            id: loginBtn
+                            visible: TailscaleService.needsLogin
+                            anchors.centerIn: parent
+                            text: "Log in"
+                            buttonHeight: 32
+                            onClicked: TailscaleService.startLogin()
+                        }
+                    }
+                }
+
+                // Click the account card to reveal the account menu.
+                StyledRect {
+                    id: acctCard
+
+                    property bool menuOpen: false
+
+                    visible: !popout.locked && TailscaleService.accounts.length > 0
+                    width: parent.width
+                    height: 52
+                    radius: Theme.cornerRadius
+                    color: Theme.surfaceContainerHigh
+                    z: menuOpen ? 100 : 0
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: acctCard.menuOpen = !acctCard.menuOpen
+                    }
+
+                    DIcon {
+                        id: acctIcon
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacingM
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "account_circle"
+                        size: Theme.iconSize - 2
+                        color: Theme.surfaceVariantText
+                    }
+
+                    Column {
+                        anchors.left: acctIcon.right
+                        anchors.leftMargin: Theme.spacingM
+                        anchors.right: acctChevron.left
+                        anchors.rightMargin: Theme.spacingS
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 1
+
+                        StyledText {
+                            width: parent.width
+                            elide: Text.ElideRight
+                            text: TailscaleService.effectiveAccount || "No account"
+                        }
+
+                        StyledText {
+                            width: parent.width
+                            elide: Text.ElideRight
+                            text: TailscaleService.accounts.length > 1 ? TailscaleService.accounts.length + " accounts" : "Account"
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceVariantText
+                        }
+                    }
+
+                    DIcon {
+                        id: acctChevron
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacingS
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "expand_more"
+                        size: Theme.iconSize - 4
+                        color: Theme.surfaceVariantText
+                        rotation: acctCard.menuOpen ? 180 : 0
+
+                        Behavior on rotation {
+                            NumberAnimation {
+                                duration: Theme.shortDuration
+                            }
+                        }
+                    }
+
+                    AccountMenu {
+                        visible: acctCard.menuOpen
+                        y: acctCard.height + Theme.spacingXS
+                        width: acctCard.width
+                        onDismissed: acctCard.menuOpen = false
+                        onOpenSettings: {
+                            acctCard.menuOpen = false;
+                            root.openManager(4);
+                        }
+                    }
+                }
+
+                // Extra exit node settings: LAN access and advertising this device.
+                StyledRect {
+                    id: exitCard
+
+                    property bool menuOpen: false
+
+                    visible: !popout.locked && TailscaleService.isRunning
+                    width: parent.width
+                    height: 52
+                    radius: Theme.cornerRadius
+                    color: Theme.surfaceContainerHigh
+                    z: menuOpen ? 100 : 0
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: exitCard.menuOpen = !exitCard.menuOpen
+                    }
+
+                    DIcon {
+                        id: exitIcon
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacingM
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "tune"
+                        size: Theme.iconSize - 2
+                        color: Theme.surfaceVariantText
+                    }
+
+                    Column {
+                        anchors.left: exitIcon.right
+                        anchors.leftMargin: Theme.spacingM
+                        anchors.right: exitChevron.left
+                        anchors.rightMargin: Theme.spacingS
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 1
+
+                        StyledText {
+                            width: parent.width
+                            elide: Text.ElideRight
+                            text: "Exit node settings"
+                        }
+
+                        StyledText {
+                            width: parent.width
+                            elide: Text.ElideRight
+                            text: "LAN access and advertising"
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceVariantText
+                        }
+                    }
+
+                    DIcon {
+                        id: exitChevron
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacingS
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "expand_more"
+                        size: Theme.iconSize - 4
+                        color: Theme.surfaceVariantText
+                        rotation: exitCard.menuOpen ? 180 : 0
+
+                        Behavior on rotation {
+                            NumberAnimation {
+                                duration: Theme.shortDuration
+                            }
+                        }
+                    }
+
+                    ExitNodeMenu {
+                        visible: exitCard.menuOpen
+                        y: exitCard.height + Theme.spacingXS
+                        width: exitCard.width
+                    }
+                }
+
+                DeviceBrowser {
+                    id: deviceBrowser
+                    visible: !popout.locked
+                    width: parent.width
+                    height: 300
+                    compact: true
+                    showOffline: root.showOffline
+                    onSendRequested: device => root.openSend(device)
+                    onSshRequested: device => root.openSsh(device)
+                }
+
+                DButton {
+                    visible: !popout.locked
+                    width: parent.width
+                    text: "Open Manager"
+                    iconName: "tune"
+                    onClicked: root.openManager()
+                }
+            }
+        }
+    }
+}

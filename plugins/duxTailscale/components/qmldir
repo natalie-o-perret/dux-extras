@@ -1,0 +1,13 @@
+singleton TailscaleService 1.0 ../services/TailscaleService.qml
+TailscaleLogo 1.0 TailscaleLogo.qml
+ExitNodeMenu 1.0 ExitNodeMenu.qml
+AccountMenu 1.0 AccountMenu.qml
+OperatorWarning 1.0 OperatorWarning.qml
+SendFilesModal 1.0 SendFilesModal.qml
+DeviceBrowser 1.0 DeviceBrowser.qml
+DeviceRow 1.0 DeviceRow.qml
+TailscaleManagerModal 1.0 TailscaleManagerModal.qml
+AccountsTab 1.0 AccountsTab.qml
+DnsTab 1.0 DnsTab.qml
+ExitNodesTab 1.0 ExitNodesTab.qml
+RoutesTab 1.0 RoutesTab.qml

@@ -1,0 +1,12 @@
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+# The helper package lives in the plugin folder, tests import it as `backend`.
+src = ["plugins/duxSecrets"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S106", "S603", "S607"]
+"plugins/duxTailscale/tests/*" = ["S101", "S106", "S603", "S607"]

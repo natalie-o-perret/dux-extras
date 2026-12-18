@@ -1,0 +1,7 @@
+/result*
+__pycache__/
+.ruff_cache/
+/preview.png
+/apps/dux-images/DCommon
+/apps/dux-images/export-image
+/apps/dux-images/*.qsb

@@ -1,0 +1,13 @@
+{
+  "checkout": "/nonexistent/dux-nix-fixture",
+  "homeManagerUser": "fixture_user",
+  "profiles": {
+    "laptop-a": "Laptop A",
+    "laptop-b": "Laptop B"
+  },
+  "configurationDirectory": "system",
+  "packagesDirectory": "editable",
+  "homeSource": "home.nix",
+  "editableDirectory": "",
+  "sourceInput": "desktop-input"
+}

@@ -1,0 +1,15 @@
+{
+    "id": "duxTailscale",
+    "name": "Dux Tailscale",
+    "description": "Tailscale connection status, searchable devices and SSH in your terminal",
+    "version": "0.1.0",
+    "author": "Natalie Perret",
+    "icon": "apps",
+    "type": "widget",
+    "capabilities": ["dankbar-widget", "control-center", "vpn", "network", "file-transfer"],
+    "component": "./Tailscale.qml",
+    "settings": "./TailscaleSettings.qml",
+    "requires_dms": ">=2.0.0",
+    "requires": ["tailscale", "ssh", "xdg-terminal-exec"],
+    "permissions": ["settings_read", "settings_write", "process"]
+}
