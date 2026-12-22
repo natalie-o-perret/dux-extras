@@ -54,6 +54,9 @@ stdenv.mkDerivation {
     install -m755 paste-clipboard "$qml/paste-clipboard"
     substituteInPlace "$qml/paste-clipboard" \
       --replace-fail '#!/usr/bin/env bash' '#!${bash}/bin/bash'
+    install -m755 copy-clipboard "$qml/copy-clipboard"
+    substituteInPlace "$qml/copy-clipboard" \
+      --replace-fail '#!/usr/bin/env bash' '#!${bash}/bin/bash'
     substituteInPlace "$out/bin/dimages" \
       --replace-fail '@bash@' '${bash}/bin/bash' \
       --replace-fail '@realpath@' '${coreutils}/bin/realpath' \

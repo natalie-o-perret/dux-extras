@@ -13,7 +13,7 @@ ShellRoot {
     property int waitTicks: 0
     property int formatIndex: 0
     property bool previewSaved: false
-    property bool animationChecked: false
+    property int animationStage: 0
     property string pastedFile: ""
     property int clipboardPhase: 0
     property bool clipboardWritePending: false
@@ -238,15 +238,40 @@ ShellRoot {
                 case 8:
                     if (!viewer.loaded)
                         return;
-                    if (!test.animationChecked) {
+                    if (test.animationStage < 3) {
                         const animation = test.findItem(viewer.contentItem, "animationSource");
-                        if (!animation || animation.currentFrame < 1)
-                            return;
-                        test.check(animation.frameCount === 2 && animation.playing, "Animated GIFs play all frames");
-                        test.check(test.findItem(viewer.contentItem, "imageView").source === animation, "The view draws the animated frames");
-                        test.check(viewer.pixelWidth === 40 && viewer.pixelHeight === 30, "Animated GIF pixel dimensions");
-                        test.animationChecked = true;
-                        viewer.openUrl(Quickshell.env("TEST_ORIENTED"));
+                        switch (test.animationStage) {
+                        case 0:
+                            if (!animation || animation.currentFrame < 1)
+                                return;
+                            test.check(animation.frameCount === 2 && animation.playing, "Animated GIFs play all frames");
+                            test.check(test.findItem(viewer.contentItem, "imageView").source === animation, "The view draws the animated frames");
+                            test.check(viewer.pixelWidth === 40 && viewer.pixelHeight === 30, "Animated GIF pixel dimensions");
+                            viewer.togglePlaying();
+                            test.check(animation.paused, "Play/pause pauses the animation");
+                            const frame = animation.currentFrame;
+                            viewer.stepFrame(1);
+                            test.check(animation.currentFrame === (frame + 1) % 2 && animation.paused, "Next frame steps while paused");
+                            viewer.stepFrame(-1);
+                            test.check(animation.currentFrame === frame, "Previous frame steps back");
+                            viewer.copyImage();
+                            break;
+                        case 1:
+                            if (viewer.exportMessage !== "Copied to the clipboard")
+                                return;
+                            test.check(viewer.editError === "", "Copying the original GIF: " + viewer.editError);
+                            viewer.rotate();
+                            viewer.copyImage();
+                            test.check(viewer.copyingRender, "Edited copies render a PNG");
+                            break;
+                        case 2:
+                            if (viewer.busy || viewer.exportMessage !== "Copied to the clipboard")
+                                return;
+                            test.check(viewer.editError === "" && viewer.unexportedEdits, "Copying an edit is not an export: " + viewer.editError);
+                            viewer.openUrl(Quickshell.env("TEST_ORIENTED"));
+                            break;
+                        }
+                        test.animationStage++;
                         return;
                     }
                     test.check(viewer.pixelWidth === 2 && viewer.pixelHeight === 4, "EXIF photo orientation");

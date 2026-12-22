@@ -9,7 +9,8 @@ if (( $# > 1 )) || [[ $# == 1 && ${1-} != --check ]]; then
 fi
 
 types=$(wl-paste --list-types 2>/dev/null || true)
-type=$(grep -m1 -x 'image/png' <<<"$types" || grep -m1 -E -x 'image/(jpeg|gif|webp|bmp|tiff|svg\+xml)' <<<"$types" || true)
+# GIF first: a PNG of an animated GIF keeps only its 1st frame.
+type=$(grep -m1 -x 'image/gif' <<<"$types" || grep -m1 -x 'image/png' <<<"$types" || grep -m1 -E -x 'image/(jpeg|webp|bmp|tiff|svg\+xml)' <<<"$types" || true)
 if [[ ${1-} == --check ]]; then
   [[ -n "$type" ]]
   exit
