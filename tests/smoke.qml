@@ -66,6 +66,10 @@ ShellRoot {
                         if (panel.store.item || panel.store.previewVisible || panel.store.preview !== "" || panel.openPath)
                             throw new Error("Closing retained sensitive state");
                         panel.panelActive = true;
+                        if (!panel.store.busy || panel.store.items.length !== 1)
+                            throw new Error("Reopening did not show the cached list while refreshing");
+                        if (!panel.keyringPicker.enabled)
+                            throw new Error("A quick refresh greyed out the keyring picker");
                         step++;
                         break;
                     case 2:
@@ -105,6 +109,25 @@ ShellRoot {
                             copyStage = 1;
                             return;
                         }
+                        // Same as DDropdown's own pick: assign currentValue, then emit.
+                        panel.keyringPicker.currentValue = "/test/keyring";
+                        panel.keyringPicker.valueChanged("/test/keyring");
+                        if (panel.store.everywhere)
+                            throw new Error("Picking a keyring did not select it");
+                        step++;
+                        break;
+                    case 5:
+                        if (!panel.store.item || panel.store.busy)
+                            return;
+                        panel.panelActive = false;
+                        panel.panelActive = true;
+                        step++;
+                        break;
+                    case 6:
+                        if (!panel.store.item || panel.store.busy)
+                            return;
+                        if (!panel.store.everywhere || panel.keyringPicker.currentValue !== "all")
+                            throw new Error("Reopened on All keyrings but the picker shows " + panel.keyringPicker.currentValue);
                         if (Quickshell.env("QT_QPA_PLATFORM") === "wayland") {
                             const component = Qt.createComponent(Qt.resolvedUrl("plugin/Secrets.qml"));
                             if (component.status === Component.Error)

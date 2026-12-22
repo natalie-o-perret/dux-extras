@@ -60,6 +60,7 @@ FocusScope {
         if (!panelActive) {
             search.text = "";
             sourceFilter = "all";
+            openId = "";
         } else {
             Qt.callLater(focusSearch);
         }
