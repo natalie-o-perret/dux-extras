@@ -13,6 +13,7 @@ ShellRoot {
     property int waitTicks: 0
     property int formatIndex: 0
     property bool previewSaved: false
+    property bool animationChecked: false
     property string pastedFile: ""
     property int clipboardPhase: 0
     property bool clipboardWritePending: false
@@ -231,12 +232,23 @@ ShellRoot {
                         return;
                     test.check(viewer.pixelWidth === 400 && viewer.pixelHeight === 200, "Retina-image pixel dimensions");
                     test.checkPixels();
-                    viewer.openUrl(Quickshell.env("TEST_ORIENTED"));
+                    viewer.openUrl(Quickshell.env("TEST_ANIMATED"));
                     test.phase++;
                     break;
                 case 8:
                     if (!viewer.loaded)
                         return;
+                    if (!test.animationChecked) {
+                        const animation = test.findItem(viewer.contentItem, "animationSource");
+                        if (!animation || animation.currentFrame < 1)
+                            return;
+                        test.check(animation.frameCount === 2 && animation.playing, "Animated GIFs play all frames");
+                        test.check(test.findItem(viewer.contentItem, "imageView").source === animation, "The view draws the animated frames");
+                        test.check(viewer.pixelWidth === 40 && viewer.pixelHeight === 30, "Animated GIF pixel dimensions");
+                        test.animationChecked = true;
+                        viewer.openUrl(Quickshell.env("TEST_ORIENTED"));
+                        return;
+                    }
                     test.check(viewer.pixelWidth === 2 && viewer.pixelHeight === 4, "EXIF photo orientation");
                     test.checkPixels();
                     test.check(!viewer.openFolder("https://example.invalid/folder"), "Reject remote folder URLs");

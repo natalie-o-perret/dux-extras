@@ -417,6 +417,15 @@ FloatingWindow {
         onStatusChanged: if (status === Image.Ready) Qt.callLater(viewer.centerImage)
     }
 
+    // Image only decodes the 1st frame. Animated GIF and WebP play through the same edits instead.
+    AnimatedImage {
+        id: animation
+        objectName: "animationSource"
+        source: /\.(gif|webp)$/i.test(viewer.filePath) ? FilePaths.toFileUrl(viewer.filePath) : ""
+        cache: false
+        visible: false
+    }
+
     Item {
         id: exportStage
         x: -width - 100
@@ -430,7 +439,7 @@ FloatingWindow {
             id: exportRender
             width: viewer.cropPixels.width * exportStage.width / exportStage.captureWidth
             height: viewer.cropPixels.height * exportStage.height / exportStage.captureHeight
-            source: image
+            source: animation.frameCount > 1 ? animation : image
             region: Qt.vector4d(viewer.crop.x, viewer.crop.y, viewer.crop.width, viewer.crop.height)
             adjustments: viewer.adjustments
             tint: viewer.tint
@@ -681,7 +690,7 @@ FloatingWindow {
                         id: editedPreview
                         objectName: "imageView"
                         anchors.centerIn: parent
-                        source: image
+                        source: animation.frameCount > 1 ? animation : image
                         visible: viewer.loaded
                         width: viewer.viewWidth * viewer.zoomFactor / viewer.devicePixelRatio
                         height: viewer.viewHeight * viewer.zoomFactor / viewer.devicePixelRatio

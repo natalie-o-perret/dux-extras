@@ -70,6 +70,10 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
     jpeg = base64.b64decode('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAACAAQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCYAFuf/9k=')
     exif = b'Exif\0\0II*\0' + struct.pack('<IH', 8, 1) + struct.pack('<HHIHHI', 0x112, 3, 1, 6, 0, 0)
     oriented.write_bytes(jpeg[:2] + b'\xff\xe1' + struct.pack('>H', len(exif) + 2) + exif + jpeg[2:])
+    animated = root / "animated.gif"
+    Image.new("RGB", (40, 30), "red").save(
+        animated, save_all=True, append_images=[Image.new("RGB", (40, 30), "blue")], duration=50, loop=0
+    )
     pixmap = root / "icon.xpm"
     pixmap.write_text('/* XPM */\nstatic char *icon[] = {\n"2 2 1 1",\n"x c #e91e63",\n"xx",\n"xx"};\n')
     bitmap = root / "icon.xbm"
@@ -142,6 +146,7 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
         "TEST_VECTOR": str(vector),
         "TEST_RETINA": str(retina),
         "TEST_ORIENTED": str(oriented),
+        "TEST_ANIMATED": str(animated),
         "TEST_XPM": str(pixmap),
         "TEST_XBM": str(bitmap),
         "TEST_FOLDER": str(images),
