@@ -13,13 +13,16 @@ FocusScope {
     property string mode: ""
     // A path, not a flag: reloads re-select the same entry, but deletes and keyring switches fall back to the list.
     property string openPath: ""
+    property alias keyringPicker: keyringPicker
     readonly property bool detailsShown: !!mode || !!store.item && store.item.path === openPath
     readonly property bool creating: mode === "new-item"
     readonly property bool collectionForm: ["new-collection", "rename-collection", "delete-collection"].includes(mode)
     readonly property bool deleting: mode === "delete-item" || mode === "delete-collection"
     // Entries from "All keyrings" carry their own keyring, which is unlocked since it was listed.
-    readonly property bool editable: !store.busy && (!!store.item?.collection || !!store.collection && !store.collection.locked)
-    readonly property bool keyringEditable: !!store.collection && !store.collection.locked && !store.busy
+    // Grey out only for slow requests. Quick ones just flicker, and the store ignores input while busy anyway.
+    readonly property bool uiBusy: store.busy && busyDelay.elapsed
+    readonly property bool editable: !uiBusy && (!!store.item?.collection || !!store.collection && !store.collection.locked)
+    readonly property bool keyringEditable: !!store.collection && !store.collection.locked && !uiBusy
     readonly property var filteredItems: store.items.filter(item => {
         const query = search.text.toLocaleLowerCase();
         return (item.label + " " + JSON.stringify(item.attributes)).toLocaleLowerCase().includes(query);
@@ -137,6 +140,14 @@ FocusScope {
         id: liveStore
         active: root.panelActive && root.store === liveStore
     }
+    Timer {
+        id: busyDelay
+        property bool elapsed: false
+        interval: 300
+        running: root.store.busy
+        onRunningChanged: elapsed = false
+        onTriggered: elapsed = true
+    }
     Connections {
         target: root.store
         function onItemChanged() {
@@ -167,7 +178,7 @@ FocusScope {
             DIconButton {
                 iconName: "refresh"
                 tooltipText: "Refresh"
-                enabled: !root.store.busy
+                enabled: !root.uiBusy
                 onClicked: root.store.refresh()
             }
         }
@@ -184,32 +195,37 @@ FocusScope {
                     anchors.fill: parent
                     spacing: Style.spacingS
                     DDropdown {
+                        id: keyringPicker
                         Layout.fillWidth: true
                         dropdownWidth: width
                         options: ["All keyrings"].concat(root.store.collections.map(c => c.label + (c.locked ? " (locked)" : "")))
                         optionValues: ["all"].concat(root.store.collections.map(c => c.path))
                         currentValue: root.store.everywhere ? "all" : root.store.collection?.path ?? ""
-                        enabled: !root.store.busy
-                        onValueChanged: value => root.store.selectCollection(root.store.collections.find(c => c.path === value) ?? null)
+                        enabled: !root.uiBusy
+                        onValueChanged: value => {
+                            root.store.selectCollection(root.store.collections.find(c => c.path === value) ?? null);
+                            // DDropdown assigns currentValue on pick, dropping the binding. Closing resets the store, so re-bind.
+                            currentValue = Qt.binding(() => root.store.everywhere ? "all" : root.store.collection?.path ?? "");
+                        }
                         Accessible.name: "Keyring"
                     }
                     RowLayout {
                         DIconButton {
                             iconName: root.store.collection?.locked ? "lock_open" : "lock"
                             tooltipText: root.store.collection?.locked ? "Unlock keyring" : "Lock keyring for all applications"
-                            enabled: !!root.store.collection && !root.store.busy
+                            enabled: !!root.store.collection && !root.uiBusy
                             onClicked: root.store.request(root.store.collection.locked ? "unlock" : "lock")
                         }
                         DIconButton {
                             iconName: "add"
                             tooltipText: "New keyring"
-                            enabled: !root.store.busy
+                            enabled: !root.uiBusy
                             onClicked: root.begin("new-collection")
                         }
                         DIconButton {
                             iconName: "edit"
                             tooltipText: "Rename keyring"
-                            enabled: !!root.store.collection && !root.store.busy
+                            enabled: !!root.store.collection && !root.uiBusy
                             onClicked: root.begin("rename-collection")
                         }
                         Item {
@@ -229,7 +245,6 @@ FocusScope {
                         clip: true
                         spacing: Style.spacingXS
                         model: root.filteredItems
-                        enabled: !root.store.busy
                         delegate: DListItem {
                             id: entry
                             required property var modelData
@@ -301,7 +316,7 @@ FocusScope {
                         id: details
                         width: parent.width
                         spacing: Style.spacingM
-                        enabled: !root.store.busy
+                        enabled: !root.uiBusy
 
                         RowLayout {
                             Layout.fillWidth: true

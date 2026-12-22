@@ -237,7 +237,7 @@ ShellRoot {
                         if (certificatesPanel.openId || certificatesPanel.selected || certificatesPanel.sourceFilter !== "all")
                             throw new Error("Unplugging retained a hardware certificate or its store filter");
                         popout.shouldBeVisible = false;
-                        if (certificatesPanel.panelActive || certificatesPanel.store.certificates.length || certificatesPanel.openId || content.tab !== 0)
+                        if (certificatesPanel.panelActive || certificatesPanel.openId || content.tab !== 0)
                             throw new Error("Closing the popout retained Certificates state or tab");
                         if (pluginAuth.panelActive)
                             throw new Error("Closing the popout started Authenticator");

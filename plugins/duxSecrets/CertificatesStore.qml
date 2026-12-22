@@ -86,8 +86,7 @@ Item {
             probe.running = false;
             pending = null;
             response = null;
-            sources = [];
-            certificates = [];
+            // Keep the last list so reopening shows it at once while it refreshes.
             error = "";
             status = "";
             deviceState = "";

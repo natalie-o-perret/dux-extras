@@ -15,6 +15,9 @@ Item {
     property var collection: null
     // All unlocked keyrings at once. Entries then carry their own keyring path.
     property bool everywhere: true
+    // Entry metadata per keyring ("all" or a path), never secrets. Kept across close so lists show at once, then refresh.
+    property var cache: ({})
+    readonly property string cacheKey: everywhere ? "all" : collection?.path ?? ""
     property var item: null
     property string error: ""
     property string status: ""
@@ -49,6 +52,7 @@ Item {
             return false;
         hideSecret();
         if (operation === "lock") {
+            cache = {};
             copyEpoch = -1;
             clipboard.running = false;
             copyRequest = null;
@@ -81,7 +85,7 @@ Item {
         collection = value;
         everywhere = !value;
         item = null;
-        items = [];
+        items = collection?.locked ? [] : cache[cacheKey] ?? [];
         keepItem = "";
         if (everywhere)
             request("all_items");
@@ -134,8 +138,8 @@ Item {
         case "collections":
             collections = value.sort((a, b) => a.label.localeCompare(b.label));
             collection = everywhere ? null : collections.find(c => c.path === collection?.path) ?? collections[0] ?? null;
-            item = null;
-            items = [];
+            items = collection?.locked ? [] : cache[cacheKey] ?? [];
+            item = items.find(i => i.path === keepItem) ?? null;
             if (everywhere)
                 Qt.callLater(() => request("all_items"));
             else if (collection && !collection.locked)
@@ -144,6 +148,7 @@ Item {
         case "items":
         case "all_items":
             items = value.sort((a, b) => a.label.localeCompare(b.label));
+            cache[cacheKey] = items;
             item = items.find(i => i.path === keepItem) ?? items[0] ?? null;
             keepItem = item?.path ?? "";
             break;
@@ -186,8 +191,7 @@ Item {
             pending = null;
             response = null;
             hideSecret();
-            collections = [];
-            items = [];
+            items = cache.all ?? [];
             item = null;
             collection = null;
             everywhere = true;
