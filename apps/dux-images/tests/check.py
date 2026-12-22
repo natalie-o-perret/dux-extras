@@ -70,6 +70,10 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
     jpeg = base64.b64decode('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAACAAQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCYAFuf/9k=')
     exif = b'Exif\0\0II*\0' + struct.pack('<IH', 8, 1) + struct.pack('<HHIHHI', 0x112, 3, 1, 6, 0, 0)
     oriented.write_bytes(jpeg[:2] + b'\xff\xe1' + struct.pack('>H', len(exif) + 2) + exif + jpeg[2:])
+    animated = root / "animated.gif"
+    Image.new("RGB", (40, 30), "red").save(
+        animated, save_all=True, append_images=[Image.new("RGB", (40, 30), "blue")], duration=50, loop=0
+    )
     pixmap = root / "icon.xpm"
     pixmap.write_text('/* XPM */\nstatic char *icon[] = {\n"2 2 1 1",\n"x c #e91e63",\n"xx",\n"xx"};\n')
     bitmap = root / "icon.xbm"
@@ -105,10 +109,15 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
         'case "$*" in\n'
         '  --list-types) cat "$FAKE_CLIPBOARD_TYPES_FILE" ;;\n'
         '  "--no-newline --type image/png") printf "data\\n" >> "$FAKE_CLIPBOARD_READ_LOG"; cat "$FAKE_CLIPBOARD_IMAGE" ;;\n'
+        '  "--no-newline --type image/gif") cat "$FAKE_CLIPBOARD_GIF" ;;\n'
         '  *) exit 1 ;;\n'
         'esac\n'
     )
     (fakebin / "wl-paste").chmod(0o755)
+    # Logs each copy as its type and content hash.
+    (fakebin / "wl-copy").write_text('#!/bin/sh\nprintf "%s %s\\n" "$2" "$(sha256sum | cut -c1-64)" >> "$FAKE_COPY_LOG"\n')
+    (fakebin / "wl-copy").chmod(0o755)
+    copy_log = root / "copy-log"
     original = {p: hashlib.sha256(p.read_bytes()).digest() for p in root.rglob("*") if p.is_file()}
     clipboard_types = root / "clipboard-types"
     clipboard_types.write_text("text/plain\nimage/jpeg\nimage/png\n")
@@ -142,6 +151,8 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
         "TEST_VECTOR": str(vector),
         "TEST_RETINA": str(retina),
         "TEST_ORIENTED": str(oriented),
+        "TEST_ANIMATED": str(animated),
+        "FAKE_COPY_LOG": str(copy_log),
         "TEST_XPM": str(pixmap),
         "TEST_XBM": str(bitmap),
         "TEST_FOLDER": str(images),
@@ -172,6 +183,11 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
     assert result.returncode == 0 and pasted.parent == clipboard_folder and pasted.suffix == ".png", (result.stdout, result.stderr)
     assert pasted.read_bytes() == clipboard_source.read_bytes()
     assert clipboard_folder.stat().st_mode & 0o777 == 0o700 and clipboard_folder.parent.stat().st_mode & 0o777 == 0o700
+    clipboard_types.write_text("image/png\nimage/gif\n")
+    result = subprocess.run([str(paste)], env={**env, "FAKE_CLIPBOARD_GIF": str(animated)}, capture_output=True, text=True, timeout=5)
+    pasted = Path(result.stdout.strip())
+    assert result.returncode == 0 and pasted.suffix == ".gif" and pasted.read_bytes() == animated.read_bytes(), (result.stdout, result.stderr)
+    pasted.unlink()
     print("Clipboard paste checks passed")
 
     for arguments, expected in [(["--help"], 0), (["--unknown"], 2), ([str(root / "absent")], 1), ([str(first), str(second)], 2), (["--clipboard", str(first)], 2)]:
@@ -202,6 +218,10 @@ with tempfile.TemporaryDirectory(prefix="dux-images-check-", dir=os.environ.get(
         assert result.returncode == 0 and "DUX_IMAGES_TEST_PASS" in output and "DUX_IMAGES_TEST_FAIL" not in output, output
         assert not any(error in output for error in ("TypeError:", "ReferenceError:", "Binding loop", "Unable to assign", "Cannot assign")), output
         assert len(clipboard_reads.read_text().splitlines()) == reads_before + 1, "Only the explicit paste may request image data"
+        copies = copy_log.read_text().splitlines()[-2:]
+        assert copies[0] == "image/gif " + hashlib.sha256(animated.read_bytes()).hexdigest(), copies
+        assert copies[1].startswith("image/png ") and copies[1] != "image/png " + hashlib.sha256(b"").hexdigest(), copies
+        assert not list(runtime.glob("dux-images-copy-*")) and not list(runtime.glob(".dux-images-*")), "Copy renders are removed"
         print(f"QML integration checks passed at {scale}x display scaling")
         session_trash = runtime / "dux-images/trash/Trash"
         clipboard_trash = list((session_trash / "files").glob("clipboard-*.png"))

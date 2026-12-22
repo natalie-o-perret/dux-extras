@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Copy an image file to the clipboard. wl-copy keeps its own copy, so --remove can delete a temporary render.
+set -euo pipefail
+
+if (( $# < 2 || $# > 3 )) || [[ $# == 3 && $3 != --remove ]]; then
+  printf 'Usage: copy-clipboard TYPE FILE [--remove]\n' >&2
+  exit 2
+fi
+
+status=0
+wl-copy --type "$1" <"$2" >/dev/null || status=$?
+if [[ ${3-} == --remove ]]; then
+  rm -f -- "$2"
+fi
+exit "$status"

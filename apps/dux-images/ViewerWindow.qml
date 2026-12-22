@@ -42,6 +42,8 @@ FloatingWindow {
     property string exportMessage: ""
     property bool exporting: false
     property bool renderingExport: false
+    // Export renders a PNG for edited copies, then hands it to the clipboard instead of reporting an export.
+    property bool copyingRender: false
     property bool trashing: false
     property bool exportDialogOpen: false
     property string trashPath: ""
@@ -59,7 +61,10 @@ FloatingWindow {
     readonly property real aspectRatio: cropRatio === "Original" ? rotatedWidth / Math.max(1, rotatedHeight) : cropRatio === "1:1" ? 1 : cropRatio === "4:3" ? 4 / 3 : cropRatio === "16:9" ? 16 / 9 : 0
     readonly property real viewWidth: cropping ? rotatedWidth : cropPixels.width
     readonly property real viewHeight: cropping ? rotatedHeight : cropPixels.height
-    readonly property bool flattenExport: exportFormat === "jpeg" || exportFormat === "bmp"
+    readonly property bool flattenExport: !copyingRender && (exportFormat === "jpeg" || exportFormat === "bmp")
+    readonly property bool animated: animation.frameCount > 1
+    // Unedited files are copied as-is, so a GIF keeps its animation. Other formats copy the rendered PNG.
+    readonly property var copyTypes: ({png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", tif: "image/tiff", tiff: "image/tiff", svg: "image/svg+xml"})
     readonly property bool rendererFailed: editedPreview.status === ShaderEffect.Error || exportRender.GraphicsInfo.api === GraphicsInfo.Software
     readonly property bool loaded: image.status === Image.Ready
     readonly property bool failed: image.status === Image.Error
@@ -309,7 +314,7 @@ FloatingWindow {
         exportPath = path;
         exportDialogOpen = false;
         exporting = true;
-        encoder.command = [FilePaths.fromUrl(Qt.resolvedUrl("export-image")), path, exportFormat, String(exportQuality), String(cropPixels.width), String(cropPixels.height)];
+        encoder.command = [FilePaths.fromUrl(Qt.resolvedUrl("export-image")), path, copyingRender ? "png" : exportFormat, String(exportQuality), String(cropPixels.width), String(cropPixels.height)];
         encoder.running = true;
         return true;
     }
@@ -341,6 +346,37 @@ FloatingWindow {
             viewer.editError = "Rendering timed out. Restore the window and try exporting again.";
             encoder.write("cancel\n");
         }
+    }
+
+    function togglePlaying() {
+        if (animated)
+            animation.paused = !animation.paused;
+    }
+
+    function stepFrame(direction) {
+        if (!animated) return;
+        animation.paused = true;
+        animation.currentFrame = (animation.currentFrame + direction + animation.frameCount) % animation.frameCount;
+    }
+
+    function copyImage() {
+        if (!loaded || busy || copier.running) return;
+        editError = "";
+        exportMessage = "";
+        const type = hasEdits ? "" : copyTypes[(filePath.match(/\.([^./]+)$/)?.[1] ?? "").toLowerCase()] ?? "";
+        if (type) {
+            copier.command = [FilePaths.fromUrl(Qt.resolvedUrl("copy-clipboard")), type, filePath];
+            copier.running = true;
+            return;
+        }
+        const runtime = Quickshell.env("XDG_RUNTIME_DIR");
+        if (!runtime) {
+            editError = "XDG_RUNTIME_DIR is not set, so there is nowhere private to render the copy.";
+            return;
+        }
+        copyingRender = true;
+        if (!exportImage(runtime + "/dux-images-copy-" + Date.now() + ".png"))
+            copyingRender = false;
     }
 
     function requestTrash() {
@@ -380,12 +416,28 @@ FloatingWindow {
         onExited: exitCode => {
             viewer.renderingExport = false;
             viewer.exporting = false;
+            const copying = viewer.copyingRender;
+            viewer.copyingRender = false;
             if (exitCode !== 0) {
                 viewer.editError = viewer.editError || encodeMessage.text.trim() || "Export failed. Check the destination and free disk space.";
+            } else if (copying) {
+                copier.command = [FilePaths.fromUrl(Qt.resolvedUrl("copy-clipboard")), "image/png", viewer.exportPath, "--remove"];
+                copier.running = true;
             } else {
                 viewer.exportedState = viewer.editState;
                 viewer.exportMessage = "Exported to " + viewer.exportPath;
             }
+        }
+    }
+
+    Process {
+        id: copier
+        stderr: StdioCollector { id: copyMessage }
+        onExited: exitCode => {
+            if (exitCode !== 0)
+                viewer.editError = copyMessage.text.trim() || "Could not copy to the clipboard.";
+            else
+                viewer.exportMessage = "Copied to the clipboard";
         }
     }
 
@@ -417,6 +469,16 @@ FloatingWindow {
         onStatusChanged: if (status === Image.Ready) Qt.callLater(viewer.centerImage)
     }
 
+    // Image only decodes the 1st frame. Animated GIF and WebP play through the same edits instead.
+    AnimatedImage {
+        id: animation
+        objectName: "animationSource"
+        source: /\.(gif|webp)$/i.test(viewer.filePath) ? FilePaths.toFileUrl(viewer.filePath) : ""
+        cache: false
+        visible: false
+        onSourceChanged: paused = false
+    }
+
     Item {
         id: exportStage
         x: -width - 100
@@ -430,7 +492,7 @@ FloatingWindow {
             id: exportRender
             width: viewer.cropPixels.width * exportStage.width / exportStage.captureWidth
             height: viewer.cropPixels.height * exportStage.height / exportStage.captureHeight
-            source: image
+            source: viewer.animated ? animation : image
             region: Qt.vector4d(viewer.crop.x, viewer.crop.y, viewer.crop.width, viewer.crop.height)
             adjustments: viewer.adjustments
             tint: viewer.tint
@@ -598,6 +660,27 @@ FloatingWindow {
                 onClicked: viewer.rotate()
             }
             DIconButton {
+                iconName: animation.paused ? "play_arrow" : "pause"
+                tooltipText: (animation.paused ? "Play" : "Pause") + " animation (Space)"
+                Accessible.name: animation.paused ? "Play animation" : "Pause animation"
+                visible: viewer.animated
+                onClicked: viewer.togglePlaying()
+            }
+            DIconButton {
+                iconName: "skip_previous"
+                tooltipText: "Previous frame (,)"
+                Accessible.name: "Previous frame"
+                visible: viewer.animated
+                onClicked: viewer.stepFrame(-1)
+            }
+            DIconButton {
+                iconName: "skip_next"
+                tooltipText: "Next frame (.)"
+                Accessible.name: "Next frame"
+                visible: viewer.animated
+                onClicked: viewer.stepFrame(1)
+            }
+            DIconButton {
                 iconName: viewer.fullscreen ? "fullscreen_exit" : "fullscreen"
                 tooltipText: "Fullscreen (F11)"
                 onClicked: viewer.fullscreen = !viewer.fullscreen
@@ -633,6 +716,14 @@ FloatingWindow {
                 Accessible.name: "Export a new file"
                 enabled: viewer.loaded
                 onClicked: viewer.showExport()
+            }
+            DIconButton {
+                objectName: "copyButton"
+                iconName: "content_copy"
+                tooltipText: viewer.hasEdits ? "Copy the edited image as PNG (Ctrl+C)" : "Copy the original file (Ctrl+C)"
+                Accessible.name: "Copy to the clipboard"
+                enabled: viewer.loaded
+                onClicked: viewer.copyImage()
             }
             DIconButton {
                 iconName: "delete"
@@ -681,7 +772,7 @@ FloatingWindow {
                         id: editedPreview
                         objectName: "imageView"
                         anchors.centerIn: parent
-                        source: image
+                        source: viewer.animated ? animation : image
                         visible: viewer.loaded
                         width: viewer.viewWidth * viewer.zoomFactor / viewer.devicePixelRatio
                         height: viewer.viewHeight * viewer.zoomFactor / viewer.devicePixelRatio
@@ -858,7 +949,7 @@ FloatingWindow {
             color: viewer.pasteError || viewer.editError ? Style.error : Style.surfaceTextMedium
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
-            text: viewer.editError || viewer.pasteError || (viewer.busy ? "Working..." : viewer.exportMessage) || (viewer.loaded ? viewer.cropPixels.width + " x " + viewer.cropPixels.height + " px" + (viewer.unexportedEdits ? "   |   Unexported edits" : "") + (viewer.currentIndex >= 0 ? "   |   " + (viewer.currentIndex + 1) + " / " + viewer.imageCount : "") + "   |   Scroll to browse, Ctrl+scroll to zoom, drag to pan" : "F: fit   |   1: actual pixels   |   R: rotate   |   F11: fullscreen")
+            text: viewer.editError || viewer.pasteError || (viewer.busy ? "Working..." : viewer.exportMessage) || (viewer.loaded ? viewer.cropPixels.width + " x " + viewer.cropPixels.height + " px" + (viewer.animated ? "   |   Frame " + (animation.currentFrame + 1) + " / " + animation.frameCount : "") + (viewer.unexportedEdits ? "   |   Unexported edits" : "") + (viewer.currentIndex >= 0 ? "   |   " + (viewer.currentIndex + 1) + " / " + viewer.imageCount : "") + "   |   Scroll to browse, Ctrl+scroll to zoom, drag to pan" : "F: fit   |   1: actual pixels   |   R: rotate   |   F11: fullscreen")
             Accessible.name: text
         }
     }
@@ -957,6 +1048,10 @@ FloatingWindow {
     Shortcut { sequence: "R"; enabled: viewer.loaded && !viewer.dialogOpen; onActivated: viewer.rotate() }
     Shortcut { sequence: "E"; enabled: viewer.loaded && !viewer.dialogOpen; onActivated: viewer.toggleEditing() }
     Shortcut { sequence: "C"; enabled: viewer.loaded && !viewer.dialogOpen; onActivated: viewer.toggleCrop() }
+    Shortcut { sequence: "Ctrl+C"; enabled: viewer.loaded && !viewer.dialogOpen; onActivated: viewer.copyImage() }
+    Shortcut { sequence: "Space"; enabled: viewer.animated && !viewer.dialogOpen; onActivated: viewer.togglePlaying() }
+    Shortcut { sequence: ","; enabled: viewer.animated && !viewer.dialogOpen; onActivated: viewer.stepFrame(-1) }
+    Shortcut { sequence: "."; enabled: viewer.animated && !viewer.dialogOpen; onActivated: viewer.stepFrame(1) }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: viewer.loaded && !viewer.dialogOpen; onActivated: viewer.showExport() }
     Shortcut { sequence: "Delete"; enabled: viewer.filePath !== "" && !viewer.dialogOpen; onActivated: viewer.requestTrash() }
     Shortcut { sequence: "F11"; enabled: !viewer.dialogOpen; onActivated: viewer.fullscreen = !viewer.fullscreen }
