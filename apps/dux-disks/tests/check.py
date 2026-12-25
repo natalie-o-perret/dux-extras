@@ -17,6 +17,9 @@ with tempfile.TemporaryDirectory(prefix="dux-disks-check-") as temporary:
     runtime.mkdir(mode=0o700)
     snapshot = root / "snapshot.json"
     initial = backend.inventory(fixture())
+    initial["disks"].append(
+        {**initial["disks"][0], "id": "/test/second", "device": "/dev/sdy", "rows": []}
+    )
     snapshot.write_text(json.dumps(initial))
     log = root / "requests.jsonl"
     fake = root / "helper.py"
@@ -29,6 +32,10 @@ state = json.loads(snapshot.read_text())
 with open(os.environ["TEST_LOG"], "a") as log:
     log.write(json.dumps(request) + "\\n")
 if request["action"] == "scan":
+    if request.get("testUnplug"):
+        state["disks"] = state["disks"][:1]
+        state["token"] = "unplugged"
+        snapshot.write_text(json.dumps(state))
     print(json.dumps(state))
 elif request["action"] == "delete":
     print(json.dumps({"ok": False, "error": "Test authentication cancelled"}))

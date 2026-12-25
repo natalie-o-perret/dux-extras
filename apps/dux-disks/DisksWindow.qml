@@ -147,7 +147,7 @@ FloatingWindow {
                 currentValue: root.diskId
                 emptyText: "No disks found"
                 enabled: !root.busy
-                onValueChanged: value => root.chooseDisk(value)
+                onValueChanged: value => { root.chooseDisk(value); currentValue = Qt.binding(() => root.diskId); }
             }
             DIconButton {
                 iconName: "refresh"

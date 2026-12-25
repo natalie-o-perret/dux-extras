@@ -237,6 +237,17 @@ class BackendTests(unittest.TestCase):
         b.perform(self.bus, self.request("unmount"))
         self.assertEqual(self.bus.calls.pop(), (PART, "Filesystem", "Unmount", "(a{sv})", ({},)))
 
+    def test_configured_filesystems_cannot_be_unmounted(self):
+        self.change_block(Configuration=[("fstab", {})])
+        for mount in ("/mnt/data", "/media/Data", "/run/media/test/Data"):
+            with self.subTest(mount=mount):
+                self.bus.data[PART][b.PREFIX + "Filesystem"]["MountPoints"] = [
+                    list((mount + "\0").encode())
+                ]
+                self.reject(self.request("unmount"))
+                row = b.inventory(self.bus.data)["disks"][0]["rows"][0]
+                self.assertFalse(row["canUnmount"])
+
     def test_missing_targets_and_unknown_actions(self):
         self.reject(self.request("delete", target="/missing"))
         self.reject(self.request("delete", disk="/missing"))
