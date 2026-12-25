@@ -10,6 +10,7 @@ FloatingWindow {
     property var helperCommand: ["@helper@"]
     property bool autoScan: true
     property var state: ({disks: [], token: ""})
+    property var filesystemInfo: ({})
     property bool ready: false
     property string diskId: ""
     property string rowId: ""
@@ -27,11 +28,12 @@ FloatingWindow {
     readonly property var operationNames: ({create: "Create partition", delete: "Delete partition", format: "Format filesystem", initialise: "Create GPT partition table"})
     readonly property bool validSize: /^[1-9][0-9]*$/.test(sizeInput.text) && Number(sizeInput.text) <= Math.floor((row?.size || 0) / 1048576)
     readonly property bool canConfirm: editable && !!confirmDevice && confirmation.text === confirmDevice && (operation !== "create" || validSize)
+    readonly property bool compact: contentItem.width < 700
 
     title: "Disks"
     implicitWidth: 1040
     implicitHeight: 740
-    minimumSize: Qt.size(760, 580)
+    minimumSize: Qt.size(360, 320)
     color: Style.surface
     visible: true
     onClosed: { if (busy) visible = true; else Qt.quit(); }
@@ -45,7 +47,38 @@ FloatingWindow {
     }
     function colour(partition) {
         if (partition.free) return Style.surfaceContainerHigh;
-        return ({ext4: "#70b5d8", btrfs: "#b59be0", vfat: "#91bd79", exfat: "#e4b66b", ntfs: "#e4b66b"})[partition.filesystem] || Style.outline;
+        const filesystem = root.filesystemInfo[partition.id]?.filesystem || partition.filesystem;
+        return ({ext4: "#70b5d8", btrfs: "#b59be0", vfat: "#91bd79", exfat: "#e4b66b", ntfs: "#e4b66b"})[filesystem] || "#b4adb5";
+    }
+    function filesystemName(partition) {
+        if (partition.free) return "Unallocated";
+        const info = root.filesystemInfo[partition.id];
+        if (info?.status === "locked") return partition.filesystem + " (locked)";
+        if (info?.filesystem && info.filesystem !== partition.filesystem) return info.filesystem + " (encrypted)";
+        return partition.filesystem || "Unformatted";
+    }
+    function usageText(partition) {
+        const info = root.filesystemInfo[partition.id];
+        if (info?.usage) return root.bytes(info.usage.used) + " used, " + root.bytes(info.usage.free) + " free";
+        return ({locked: "Unlock to read usage", unmounted: "Mount to read usage", unavailable: "Usage unavailable"})[info?.status] || "";
+    }
+    function mapLayout(rows, diskSize, width, allowEnlarge) {
+        if (!rows.length || diskSize <= 0 || width <= 0) return {enlarged: false, spans: []};
+        const minimum = Math.min(8, width / rows.length);
+        if (!allowEnlarge || !rows.some(row => width * row.size / diskSize < minimum))
+            return {enlarged: false, spans: rows.map(row => ({x: width * row.offset / diskSize, width: Math.max(1, width * row.size / diskSize)}))};
+        let pixels = width;
+        let bytes = rows.reduce((total, row) => total + row.size, 0);
+        const spans = new Array(rows.length);
+        for (const index of rows.map((row, i) => i).sort((a, b) => rows[a].size - rows[b].size)) {
+            const size = Math.min(pixels, Math.max(minimum, pixels * rows[index].size / bytes));
+            spans[index] = {x: 0, width: size};
+            pixels -= size;
+            bytes -= rows[index].size;
+        }
+        let cursor = 0;
+        for (const span of spans) { span.x = cursor; cursor += span.width; }
+        return {enlarged: true, spans: spans};
     }
     function launch(next) {
         if (busy) return;
@@ -107,6 +140,10 @@ FloatingWindow {
                 const result = JSON.parse(response);
                 if (code !== 0 || !result.ok) throw new Error(result.error || "UDisks operation failed.");
                 if (scanning) {
+                    // Usage refreshes must not invalidate confirmations or reset partition delegates.
+                    const info = {};
+                    result.disks.forEach(d => d.rows.forEach(r => info[r.id] = {filesystem: r.contentFilesystem, usage: r.usage, status: r.usageStatus}));
+                    if (JSON.stringify(root.filesystemInfo) !== JSON.stringify(info)) root.filesystemInfo = info;
                     if (root.state.token !== result.token) root.state = result;
                     if (!result.disks.some(d => d.id === root.diskId)) root.chooseDisk(result.disks[0]?.id || "");
                     if (!root.disk?.rows.some(r => r.id === root.rowId)) root.rowId = "";
@@ -114,7 +151,7 @@ FloatingWindow {
                 } else root.notice = result.message;
             } catch (failure) {
                 root.error = failure.message + (response ? "" : " " + diagnostics);
-                if (scanning) root.state = {disks: [], token: ""};
+                if (scanning) { root.state = {disks: [], token: ""}; root.filesystemInfo = {}; }
             }
             if (!scanning) Qt.callLater(() => root.refresh());
         }
@@ -134,114 +171,6 @@ FloatingWindow {
             closeEnabled: !root.busy
             onCloseRequested: { if (!root.busy) Qt.quit(); }
         }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: Style.spacingL
-            Layout.rightMargin: Style.spacingL
-            DDropdown {
-                objectName: "diskSelector"
-                Layout.fillWidth: true
-                dropdownWidth: width
-                options: root.state.disks.map(d => d.device + "   " + d.model + "   " + root.bytes(d.size))
-                optionValues: root.state.disks.map(d => d.id)
-                currentValue: root.diskId
-                emptyText: "No disks found"
-                enabled: !root.busy
-                onValueChanged: value => { root.chooseDisk(value); currentValue = Qt.binding(() => root.diskId); }
-            }
-            DIconButton {
-                iconName: "refresh"
-                tooltipText: "Refresh disks (F5)"
-                enabled: !root.busy
-                onClicked: { root.error = ""; root.refresh(); }
-            }
-        }
-        StyledText {
-            Layout.fillWidth: true
-            Layout.leftMargin: Style.spacingL
-            Layout.rightMargin: Style.spacingL
-            text: root.disk ? root.disk.model + "  |  " + root.disk.device + "  |  " + root.bytes(root.disk.size) + "  |  " + root.disk.table.toUpperCase() : root.busy ? "Reading disks..." : "No disks available. Check that the UDisks2 service is running."
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-        }
-        Item {
-            id: diskMap
-            objectName: "diskMap"
-            Layout.fillWidth: true
-            Layout.preferredHeight: 100
-            Layout.leftMargin: Style.spacingL
-            Layout.rightMargin: Style.spacingL
-            clip: true
-            Rectangle { anchors.fill: parent; radius: Style.cornerRadiusS; color: Style.surfaceContainerHigh }
-            Repeater {
-                model: root.disk?.rows || []
-                delegate: Rectangle {
-                    id: segment
-                    required property var modelData
-                    readonly property bool selected: root.rowId === modelData.id
-                    objectName: "segment-" + modelData.id
-                    x: diskMap.width * modelData.offset / root.disk.size
-                    width: Math.max(1, diskMap.width * modelData.size / root.disk.size)
-                    height: diskMap.height
-                    color: root.colour(modelData)
-                    border.width: selected ? 3 : 1
-                    border.color: selected ? Style.primary : Style.surface
-                    clip: true
-                    Behavior on border.width {
-                        enabled: root.motionEnabled
-                        NumberAnimation { duration: Style.shortDuration; easing.type: Easing.OutCubic }
-                    }
-                    Behavior on border.color {
-                        enabled: root.motionEnabled
-                        ColorAnimation { duration: Style.mediumDuration; easing.type: Easing.OutCubic }
-                    }
-                    StyledText {
-                        anchors.fill: parent
-                        anchors.margins: Style.spacingS
-                        visible: segment.width > 90
-                        text: (segment.modelData.free ? "Unallocated" : segment.modelData.filesystem || "Unformatted") + "\n" + root.bytes(segment.modelData.size)
-                        textFormat: Text.PlainText
-                        color: segment.modelData.free ? Style.surfaceText : "#172028"
-                        verticalAlignment: Text.AlignVCenter
-                        horizontalAlignment: Text.AlignHCenter
-                        elide: Text.ElideRight
-                    }
-                    StateLayer {
-                        objectName: "segmentState-" + segment.modelData.id
-                        stateColor: segment.modelData.free ? Style.surfaceText : "#172028"
-                        tooltipText: (segment.modelData.free ? "Unallocated" : segment.modelData.device) + " - " + root.bytes(segment.modelData.size)
-                        onClicked: root.rowId = segment.modelData.id
-                    }
-                }
-            }
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: Style.spacingL
-            Layout.rightMargin: Style.spacingL
-            spacing: Style.spacingXS
-            DButton { objectName: "createButton"; text: "New"; enabled: root.editable && !!root.row?.free; onClicked: root.ask("create") }
-            DButton { objectName: "deleteButton"; text: "Delete"; enabled: root.editable && !!root.row && !root.row.free && root.disk.table === "gpt"; onClicked: root.ask("delete") }
-            DButton { objectName: "formatButton"; text: "Format"; enabled: root.editable && !!root.row && !root.row.free; onClicked: root.ask("format") }
-            DButton {
-                objectName: "mountButton"
-                text: root.row?.mounts.length ? "Unmount" : "Mount"
-                enabled: root.ready && !root.busy && !!root.row?.mountable && (!root.row.mounts.length || root.row.canUnmount)
-                onClicked: root.mountAction()
-            }
-            Item { Layout.fillWidth: true }
-            DButton { text: "Create GPT"; visible: !!root.disk?.blank; enabled: root.editable; onClicked: root.ask("initialise") }
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: Style.spacingL + Style.spacingM
-            Layout.rightMargin: Style.spacingL + Style.spacingM
-            Item { Layout.minimumWidth: 5; Layout.maximumWidth: 5 }
-            StyledText { Layout.fillWidth: true; Layout.minimumWidth: 0; text: "Partition / label"; font.pixelSize: Style.fontSizeSmall }
-            StyledText { objectName: "filesystemHeading"; Layout.minimumWidth: 110; Layout.maximumWidth: 110; text: "Filesystem"; font.pixelSize: Style.fontSizeSmall }
-            StyledText { Layout.minimumWidth: 100; Layout.maximumWidth: 100; text: "Size"; font.pixelSize: Style.fontSizeSmall }
-            StyledText { Layout.minimumWidth: 180; Layout.maximumWidth: 180; text: "Mount point"; font.pixelSize: Style.fontSizeSmall }
-        }
         DListView {
             id: partitionList
             objectName: "partitionList"
@@ -252,18 +181,149 @@ FloatingWindow {
             clip: true
             model: root.disk?.rows || []
             spacing: Style.spacingXS
+            header: ColumnLayout {
+                width: partitionList.width
+                spacing: Style.spacingM
+                RowLayout {
+                    Layout.fillWidth: true
+                    DDropdown {
+                        objectName: "diskSelector"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        dropdownWidth: width
+                        options: root.state.disks.map(d => d.device + "   " + d.model + "   " + root.bytes(d.size))
+                        optionValues: root.state.disks.map(d => d.id)
+                        currentValue: root.diskId
+                        emptyText: "No disks found"
+                        enabled: !root.busy
+                        onValueChanged: value => { root.chooseDisk(value); currentValue = Qt.binding(() => root.diskId); }
+                    }
+                    DIconButton {
+                        iconName: "refresh"
+                        tooltipText: "Refresh disks (F5)"
+                        enabled: !root.busy
+                        onClicked: { root.error = ""; root.refresh(); }
+                    }
+                }
+                StyledText {
+                    Layout.fillWidth: true
+                    text: root.disk ? root.disk.model + "  |  " + root.disk.device + "  |  " + root.bytes(root.disk.size) + "  |  " + root.disk.table.toUpperCase() : root.busy ? "Reading disks..." : "No disks available. Check that the UDisks2 service is running."
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+                Item {
+                    id: diskMap
+                    objectName: "diskMap"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: root.compact ? 64 : 100
+                    readonly property var displayMap: root.disk ? root.mapLayout(root.disk.rows, root.disk.size, width, root.disk.table === "gpt" && root.disk.layoutValid) : ({enlarged: false, spans: []})
+                    clip: true
+                    Rectangle { anchors.fill: parent; radius: Style.cornerRadiusS; color: Style.surfaceContainerHigh }
+                    Repeater {
+                        model: root.disk?.rows || []
+                        delegate: Rectangle {
+                            id: segment
+                            required property var modelData
+                            required property int index
+                            readonly property var usage: root.filesystemInfo[modelData.id]?.usage || null
+                            readonly property bool selected: root.rowId === modelData.id
+                            objectName: "segment-" + modelData.id
+                            x: diskMap.displayMap.spans[index]?.x || 0
+                            width: diskMap.displayMap.spans[index]?.width || 0
+                            height: diskMap.height
+                            color: root.colour(modelData)
+                            border.width: selected ? 3 : 1
+                            border.color: selected ? Style.primary : Style.surface
+                            clip: true
+                            Behavior on border.width {
+                                enabled: root.motionEnabled
+                                NumberAnimation { duration: Style.shortDuration; easing.type: Easing.OutCubic }
+                            }
+                            Behavior on border.color {
+                                enabled: root.motionEnabled
+                                ColorAnimation { duration: Style.mediumDuration; easing.type: Easing.OutCubic }
+                            }
+                            Rectangle {
+                                objectName: "used-" + segment.modelData.id
+                                x: segment.border.width
+                                y: segment.border.width
+                                height: Math.max(0, segment.height - segment.border.width * 2)
+                                width: Math.max(0, segment.width - segment.border.width * 2) * (segment.usage ? Math.max(0, Math.min(1, segment.usage.used / segment.usage.total)) : 0)
+                                visible: segment.usage !== null
+                                color: Qt.darker(segment.color, 1.2)
+                            }
+                            StyledText {
+                                anchors.fill: parent
+                                anchors.margins: Style.spacingS
+                                visible: segment.width > 90
+                                text: root.filesystemName(segment.modelData) + "\n" + (segment.usage ? root.usageText(segment.modelData) : root.bytes(segment.modelData.size))
+                                textFormat: Text.PlainText
+                                color: segment.modelData.free ? Style.surfaceText : "#172028"
+                                verticalAlignment: Text.AlignVCenter
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                            }
+                            StateLayer {
+                                objectName: "segmentState-" + segment.modelData.id
+                                stateColor: segment.modelData.free ? Style.surfaceText : "#172028"
+                                tooltipText: (segment.modelData.free ? "Unallocated" : segment.modelData.device) + " - " + root.filesystemName(segment.modelData) + " - " + root.bytes(segment.modelData.size) + (root.usageText(segment.modelData) ? "\n" + root.usageText(segment.modelData) : "")
+                                onClicked: root.rowId = segment.modelData.id
+                            }
+                        }
+                    }
+                }
+                StyledText {
+                    objectName: "mapLegend"
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: [diskMap.displayMap.enlarged ? "Small partitions enlarged." : "", root.disk?.rows.some(r => root.filesystemInfo[r.id]?.usage) ? "Darker fill is used space." : ""].filter(Boolean).join(" ")
+                    textFormat: Text.PlainText
+                    font.pixelSize: Style.fontSizeSmall
+                    color: Style.onSurfaceVariant
+                    wrapMode: Text.Wrap
+                }
+                Flow {
+                    objectName: "partitionActions"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    spacing: Style.spacingXS
+                    DButton { objectName: "createButton"; text: "New"; enabled: root.editable && !!root.row?.free; onClicked: root.ask("create") }
+                    DButton { objectName: "deleteButton"; text: "Delete"; enabled: root.editable && !!root.row && !root.row.free && root.disk.table === "gpt"; onClicked: root.ask("delete") }
+                    DButton { objectName: "formatButton"; text: "Format"; enabled: root.editable && !!root.row && !root.row.free; onClicked: root.ask("format") }
+                    DButton {
+                        objectName: "mountButton"
+                        text: root.row?.mounts.length ? "Unmount" : "Mount"
+                        enabled: root.ready && !root.busy && !!root.row?.mountable && (!root.row.mounts.length || root.row.canUnmount)
+                        onClicked: root.mountAction()
+                    }
+                    DButton { text: "Create GPT"; visible: !!root.disk?.blank; enabled: root.editable; onClicked: root.ask("initialise") }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Style.spacingM
+                    Layout.rightMargin: Style.spacingM
+                    visible: !root.compact
+                    Item { Layout.minimumWidth: 5; Layout.maximumWidth: 5 }
+                    StyledText { Layout.fillWidth: true; Layout.minimumWidth: 0; text: "Partition / label"; font.pixelSize: Style.fontSizeSmall }
+                    StyledText { objectName: "filesystemHeading"; Layout.minimumWidth: 110; Layout.maximumWidth: 110; text: "Filesystem"; font.pixelSize: Style.fontSizeSmall }
+                    StyledText { Layout.minimumWidth: 100; Layout.maximumWidth: 100; text: "Size"; font.pixelSize: Style.fontSizeSmall }
+                    StyledText { Layout.minimumWidth: 180; Layout.maximumWidth: 180; text: "Mount point"; font.pixelSize: Style.fontSizeSmall }
+                }
+                Item { Layout.preferredHeight: Style.spacingXS }
+            }
             delegate: DListItem {
                 id: partitionRow
                 required property var modelData
                 required property int index
                 width: partitionList.width
-                height: 66
+                height: Math.max(66, rowContent.implicitHeight + Style.spacingM * 2)
                 radius: Style.cornerRadiusS
                 firstInGroup: index === 0
                 lastInGroup: index === partitionList.count - 1
                 isSelected: root.rowId === modelData.id
                 surfaceColor: index % 2 ? Style.surfaceContainerHigh : Style.surface
-                Accessible.name: modelData.free ? "Unallocated " + root.bytes(modelData.size) : modelData.device + " " + modelData.label + " " + modelData.filesystem
+                Accessible.name: modelData.free ? "Unallocated " + root.bytes(modelData.size) : modelData.device + " " + modelData.label + " " + root.filesystemName(modelData) + " " + root.usageText(modelData)
+                tooltipText: modelData.device + " - " + root.filesystemName(modelData) + " - " + root.bytes(modelData.size) + (root.usageText(modelData) ? "\n" + root.usageText(modelData) : "")
                 focusPolicy: Qt.StrongFocus
                 onActiveFocusChanged: { if (activeFocus) partitionList.positionViewAtIndex(index, ListView.Contain); }
                 onClicked: root.rowId = modelData.id
@@ -273,6 +333,7 @@ FloatingWindow {
                 }
                 FocusRing { visible: partitionRow.visualFocus; anchors.margins: Style.focusRingWidth }
                 RowLayout {
+                    id: rowContent
                     anchors.fill: parent
                     anchors.margins: Style.spacingM
                     Rectangle { Layout.minimumWidth: 5; Layout.maximumWidth: 5; Layout.fillHeight: true; radius: 2; color: root.colour(partitionRow.modelData) }
@@ -280,12 +341,22 @@ FloatingWindow {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         spacing: 2
-                        StyledText { Layout.fillWidth: true; text: partitionRow.modelData.free ? "Unallocated" : partitionRow.modelData.device; textFormat: Text.PlainText; color: partitionRow.contentColor; elide: Text.ElideRight }
-                        StyledText { Layout.fillWidth: true; text: partitionRow.modelData.label; textFormat: Text.PlainText; font.pixelSize: Style.fontSizeSmall; color: partitionRow.supportingContentColor; elide: Text.ElideRight }
+                        StyledText { objectName: "deviceCell"; Layout.fillWidth: true; text: partitionRow.modelData.free ? "Unallocated" : partitionRow.modelData.device; textFormat: Text.PlainText; color: partitionRow.contentColor; elide: Text.ElideRight }
+                        StyledText { Layout.fillWidth: true; text: partitionRow.modelData.label; visible: text.length > 0; textFormat: Text.PlainText; font.pixelSize: Style.fontSizeSmall; color: partitionRow.supportingContentColor; elide: Text.ElideRight }
+                        StyledText {
+                            objectName: "compactDetails"
+                            Layout.fillWidth: true
+                            visible: root.compact
+                            text: (partitionRow.modelData.free ? "" : root.filesystemName(partitionRow.modelData) + "  |  ") + root.bytes(partitionRow.modelData.size) + (root.usageText(partitionRow.modelData) ? "\n" + root.usageText(partitionRow.modelData) : "") + (partitionRow.modelData.mounts.length ? "\n" + partitionRow.modelData.mounts.join(", ") : "")
+                            textFormat: Text.PlainText
+                            font.pixelSize: Style.fontSizeSmall
+                            color: partitionRow.supportingContentColor
+                            wrapMode: Text.Wrap
+                        }
                     }
-                    StyledText { objectName: "filesystemCell"; Layout.minimumWidth: 110; Layout.maximumWidth: 110; text: partitionRow.modelData.filesystem || (partitionRow.modelData.free ? "" : "Unformatted"); textFormat: Text.PlainText; color: partitionRow.contentColor; elide: Text.ElideRight }
-                    StyledText { Layout.minimumWidth: 100; Layout.maximumWidth: 100; text: root.bytes(partitionRow.modelData.size); color: partitionRow.contentColor }
-                    StyledText { Layout.minimumWidth: 180; Layout.maximumWidth: 180; text: partitionRow.modelData.mounts.join(", ") || "-"; textFormat: Text.PlainText; color: partitionRow.contentColor; elide: Text.ElideMiddle }
+                    StyledText { objectName: "filesystemCell"; visible: !root.compact; Layout.minimumWidth: 110; Layout.maximumWidth: 110; text: partitionRow.modelData.free ? "" : root.filesystemName(partitionRow.modelData); textFormat: Text.PlainText; color: partitionRow.contentColor; elide: Text.ElideRight }
+                    StyledText { objectName: "sizeCell"; visible: !root.compact; Layout.minimumWidth: 100; Layout.maximumWidth: 100; text: root.bytes(partitionRow.modelData.size); color: partitionRow.contentColor }
+                    StyledText { visible: !root.compact; Layout.minimumWidth: 180; Layout.maximumWidth: 180; text: partitionRow.modelData.mounts.join(", ") || "-"; textFormat: Text.PlainText; color: partitionRow.contentColor; elide: Text.ElideMiddle }
                 }
             }
         }
@@ -308,12 +379,18 @@ FloatingWindow {
         objectName: "operationDialog"
         anchors.fill: parent
         embedded: false
+        padding: Style.spacingL
+        contentSpacing: Style.spacingM
+        actionSpacing: Style.spacingM
         opened: root.confirming
         visible: opened
         title: root.operationNames[root.operation] || "Confirm operation"
         acceptEnabled: root.canConfirm
         onAccepted: root.acceptOperation()
         onRejected: root.operation = ""
+        // Reflow can finish after focus moves to a field.
+        onContentHeightChanged: Qt.callLater(() => dialog.revealFocus())
+        onAvailableContentHeightChanged: Qt.callLater(() => dialog.revealFocus())
         StyledText {
             width: parent.width
             text: root.operation === "create" ? "Create an unformatted partition in the selected free space. You can format it afterwards." : root.operation === "initialise" ? "Write a new GPT partition table to " + root.confirmDevice + ". Any unrecognised data may be lost. This cannot be undone." : "This destroys all data on " + root.confirmDevice + ". This cannot be undone."
@@ -349,7 +426,7 @@ FloatingWindow {
         }
         actions: [
             DButton { text: "Cancel"; variant: "text"; onClicked: root.operation = "" },
-            DButton { objectName: "confirmButton"; text: root.operationNames[root.operation] || "Confirm"; enabled: root.canConfirm; onClicked: root.acceptOperation() }
+            DButton { objectName: "confirmButton"; text: root.operationNames[root.operation] || "Confirm"; maximumWidth: dialog.actionWidth; wrapText: true; enabled: root.canConfirm; onClicked: root.acceptOperation() }
         ]
     }
     FloatingWindowControls { id: windowControls; targetWindow: root }

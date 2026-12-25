@@ -12,7 +12,7 @@ from gi.repository import Gio, GLib
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import backend as b
-from test_backend import DISK, PART, fixture
+from test_backend import CLEAR, DISK, PART, fixture, unlocked_fixture
 
 objects = fixture()
 calls = []
@@ -34,6 +34,8 @@ signatures = {
     "Table": "o",
     "Offset": "t",
     "MountPoints": "aay",
+    "CleartextDevice": "o",
+    "CryptoBackingDevice": "o",
 }
 connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 connection.call_sync(
@@ -147,7 +149,11 @@ def run(request, success=True):
 
 try:
     state = run({"action": "scan"})
-    assert state == b.inventory(objects)
+    expected = b.inventory(objects)
+    expected["disks"][0]["rows"][0].update(
+        contentFilesystem="ext4", usage=None, usageStatus="unmounted"
+    )
+    assert state == expected
     base = {"token": state["token"], "disk": DISK, "target": PART, "confirm": "/dev/sdz1"}
     free = state["disks"][0]["rows"][-1]
     run({**base, "action": "create", "target": free["id"], "confirm": "/dev/sdz", "sizeMiB": 8})
@@ -178,9 +184,22 @@ try:
     base["token"] = run({"action": "scan"})["token"]
     run({**base, "action": "initialise", "confirm": "/dev/sdz"})
     assert calls[-1][-1] == ("gpt", {}), calls
+    objects.clear()
+    objects.update(unlocked_fixture())
+    state = run({"action": "scan"})
+    row = state["disks"][0]["rows"][0]
+    assert row["filesystem"] == "crypto_LUKS" and row["contentFilesystem"] == "ext4", row
+    assert row["usage"] is None and row["usageStatus"] == "unavailable", row
+    count = len(calls)
+    run({**base, "token": state["token"], "action": "delete"}, success=False)
+    assert len(calls) == count
+    objects[PART][b.PREFIX + "Encrypted"]["CleartextDevice"] = "/"
+    del objects[CLEAR]
+    row = run({"action": "scan"})["disks"][0]["rows"][0]
+    assert row["usage"] is None and row["usageStatus"] == "locked", row
     print(
         "Private D-Bus checks passed: scan, create, format, mount, unmount, delete, GPT "
-        "and authorisation failure"
+        "and authorisation failure, plus locked/unlocked encrypted inventory"
     )
 finally:
     loop.quit()
