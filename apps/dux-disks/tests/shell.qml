@@ -170,11 +170,20 @@ ShellRoot {
                     Style.theme = Qt.binding(() => theme.tokens);
                     test.phase++;
                 } else if (test.phase === 13) {
+                    const selector = test.find(window.contentItem, "diskSelector");
+                    selector.selectedIndex = 1;
+                    selector.selectCurrent();
+                    test.check(window.diskId === window.state.disks[1].id, "Manual disk selection");
+                    window.launch({action: "scan", testUnplug: true});
+                    test.phase++;
+                } else if (test.phase === 14) {
+                    test.check(window.state.disks.length === 1 && window.diskId === window.state.disks[0].id, "Unplugged disk falls back to remaining disk");
+                    test.check(test.find(window.contentItem, "diskSelector").currentValue === window.diskId, "Selector follows disk fallback after manual selection");
                     const row = test.find(window.contentItem, "partitionList").itemAtIndex(0);
                     row.forceActiveFocus(Qt.MouseFocusReason);
                     pointer.mouseMove(window.contentItem, 10, 10, 0, Qt.NoButton, Qt.NoModifier);
                     test.phase++;
-                } else if (test.phase === 14) {
+                } else if (test.phase === 15) {
                     const screenshot = Quickshell.env("TEST_SCREENSHOT");
                     if (screenshot) {
                         test.phase = 100;
@@ -184,7 +193,7 @@ ShellRoot {
                             Qt.quit();
                         });
                     } else test.phase++;
-                } else if (test.phase === 15) {
+                } else if (test.phase === 16) {
                     console.log("DUX_DISKS_TEST_PASS");
                     Qt.quit();
                 }

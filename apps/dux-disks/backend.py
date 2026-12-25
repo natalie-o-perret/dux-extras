@@ -80,7 +80,7 @@ def inventory(objects):
                 "uuid": child.get("IdUUID", ""),
                 "mounts": mounts,
                 "mountable": PREFIX + "Filesystem" in child_interfaces,
-                "canUnmount": safe_unmount(mounts),
+                "canUnmount": safe_unmount(mounts) and not child.get("Configuration"),
             }
             if (child_path == path and not table) or partition.get("Table") == path:
                 rows.append(row)
