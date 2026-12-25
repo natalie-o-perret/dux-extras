@@ -1,11 +1,14 @@
 import copy
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 import backend as b
 
 DISK = b.ROOT + "/block_devices/sdz"
 PART = DISK + "1"
 DRIVE = b.ROOT + "/drives/test"
+CLEAR = b.ROOT + "/block_devices/dm_0"
 
 
 def block(device, size, **kwargs):
@@ -38,6 +41,25 @@ def fixture():
             b.PREFIX + "Filesystem": {"MountPoints": []},
         },
     }
+
+
+def unlocked_fixture():
+    objects = fixture()
+    objects[PART][b.PREFIX + "Block"].update(IdUsage="crypto", IdType="crypto_LUKS")
+    del objects[PART][b.PREFIX + "Filesystem"]
+    objects[PART][b.PREFIX + "Encrypted"] = {"CleartextDevice": CLEAR}
+    objects[CLEAR] = {
+        b.PREFIX + "Block": block(
+            "/dev/dm-0",
+            20 * b.MIB,
+            Drive="/",
+            CryptoBackingDevice=PART,
+            IdUsage="filesystem",
+            IdType="ext4",
+        ),
+        b.PREFIX + "Filesystem": {"MountPoints": [list(b"/run/media/test/Data\0")]},
+    }
+    return objects
 
 
 class FakeBus:
@@ -93,6 +115,87 @@ class BackendTests(unittest.TestCase):
         free = b.inventory(self.bus.data)["disks"][0]["rows"][-1]
         self.assertEqual(free["offset"], 22 * b.MIB)
         self.assertEqual(free["size"], 77 * b.MIB)
+
+    def test_usage_refresh_does_not_change_confirmation_token(self):
+        self.bus.data[PART][b.PREFIX + "Filesystem"]["MountPoints"] = [list(b"/test/data\0")]
+        with mock.patch.object(b.shutil, "disk_usage") as usage:
+            usage.return_value = SimpleNamespace(total=100, used=40, free=60)
+            first = b.perform(self.bus, {"action": "scan"})
+            usage.return_value = SimpleNamespace(total=100, used=50, free=50)
+            second = b.perform(self.bus, {"action": "scan"})
+        self.assertEqual(first["token"], second["token"])
+        self.assertEqual(first["disks"][0]["rows"][0]["usage"]["used"], 40)
+        self.assertEqual(second["disks"][0]["rows"][0]["usage"]["used"], 50)
+        self.assertFalse(self.bus.calls)
+
+    def test_only_mounted_filesystems_are_probed(self):
+        for filesystem in (True, False):
+            with self.subTest(filesystem=filesystem):
+                self.bus.data = fixture()
+                if not filesystem:
+                    del self.bus.data[PART][b.PREFIX + "Filesystem"]
+                with mock.patch.object(b.shutil, "disk_usage") as usage:
+                    row = b.perform(self.bus, {"action": "scan"})["disks"][0]["rows"][0]
+                usage.assert_not_called()
+                self.assertIsNone(row["usage"])
+                self.assertEqual(row["usageStatus"], "unmounted" if filesystem else "unavailable")
+
+    def test_unlocked_usage_keeps_encrypted_volume_protected(self):
+        self.bus.data = unlocked_fixture()
+        with mock.patch.object(
+            b.shutil, "disk_usage", return_value=SimpleNamespace(total=100, used=40, free=60)
+        ) as usage:
+            state = b.perform(self.bus, {"action": "scan"})
+        usage.assert_called_once_with("/run/media/test/Data")
+        self.assertEqual(len(state["disks"]), 1)
+        row = state["disks"][0]["rows"][0]
+        self.assertEqual(row["filesystem"], "crypto_LUKS")
+        self.assertEqual(row["contentFilesystem"], "ext4")
+        self.assertEqual(row["usageStatus"], "available")
+        self.assertEqual(row["usage"], {"total": 100, "used": 40, "free": 60})
+        self.assertFalse(row["mountable"] or row["canUnmount"])
+        for action in ("create", "delete", "format", "initialise", "mount", "unmount"):
+            self.reject(self.request(action))
+
+    def test_locked_or_invalid_cleartext_never_reports_free_space(self):
+        for cleartext in ("/", "/missing", CLEAR):
+            with self.subTest(cleartext=cleartext):
+                self.bus.data = unlocked_fixture()
+                self.bus.data[PART][b.PREFIX + "Encrypted"]["CleartextDevice"] = cleartext
+                self.bus.data[CLEAR][b.PREFIX + "Block"]["CryptoBackingDevice"] = "/wrong"
+                with mock.patch.object(b.shutil, "disk_usage") as usage:
+                    row = b.perform(self.bus, {"action": "scan"})["disks"][0]["rows"][0]
+                usage.assert_not_called()
+                self.assertIsNone(row["usage"])
+                self.assertEqual(
+                    row["usageStatus"], "locked" if cleartext == "/" else "unavailable"
+                )
+
+    def test_usage_retries_mounts_and_handles_inaccessible_filesystems(self):
+        self.bus.data[PART][b.PREFIX + "Filesystem"]["MountPoints"] = [
+            list(b"/test/first\0"),
+            list(b"/test/second\0"),
+        ]
+        for result, available in (
+            (OSError("gone"), False),
+            (SimpleNamespace(total=0, used=0, free=0), False),
+            (SimpleNamespace(total=100, used=-1, free=50), False),
+            (SimpleNamespace(total=100, used=80, free=50), False),
+            (SimpleNamespace(total=100, used=40, free=60), True),
+            (SimpleNamespace(total=100, used=40, free=50), True),
+        ):
+            with self.subTest(result=result), mock.patch.object(
+                b.shutil, "disk_usage", side_effect=[PermissionError("denied"), result]
+            ) as usage:
+                row = b.perform(self.bus, {"action": "scan"})["disks"][0]["rows"][0]
+                self.assertEqual(
+                    usage.call_args_list, [mock.call("/test/first"), mock.call("/test/second")]
+                )
+                self.assertEqual(row["usageStatus"], "available" if available else "unavailable")
+                if available:
+                    self.assertEqual(row["usage"]["used"], 40)
+                else:
+                    self.assertIsNone(row["usage"])
 
     def test_create_exact_wire_arguments(self):
         free = b.inventory(self.bus.data)["disks"][0]["rows"][-1]

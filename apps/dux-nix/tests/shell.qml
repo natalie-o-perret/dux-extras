@@ -19,6 +19,8 @@ ShellRoot {
     property var packageFixture: null
     property var previewFixture: null
     property int editStep: 0
+    // QTest waits can re-enter timed test phases before the current checks finish.
+    property bool checking: false
     property real originalRowHeight: 0
     property bool waitingForSearch: false
     property int itemSearchDepth: 0
@@ -80,7 +82,8 @@ ShellRoot {
         interval: 50
         repeat: true
         onTriggered: {
-            if (dashboard.busy || dashboard.catalogueBusy || dashboard.preparingInstall || dashboard.detailsBusy || dashboard.detailsLoading) return;
+            if (checking || dashboard.busy || dashboard.catalogueBusy || dashboard.preparingInstall || dashboard.detailsBusy || dashboard.detailsLoading) return;
+            checking = true;
             if (editStep === -1) {
                 const history = namedItems(dashboard.contentItem, "timelineSection")[0];
                 const names = namedItems(history, "historyAppName").map(item => item.text);
@@ -311,6 +314,10 @@ ShellRoot {
             } else if (editStep === 6) {
                 check(!!dashboard.appliedSystem && !dashboard.packageEdits && !dashboard.applyDialogOpen, "Successful installation clears pending state");
                 namedItems(dashboard.contentItem, "packageSearchField")[0].text = "";
+                const catalogueDeadline = Date.now() + 3000;
+                while ((dashboard.catalogueBusy || packageRow("hello")?.configuration !== "editable"
+                    || packageRow("ripgrep")?.configuration !== "Not configured")
+                    && Date.now() < catalogueDeadline) testEvents.wait(1);
                 check(packageRow("hello").configuration === "editable" && packageRow("ripgrep").configuration === "Not configured", "Installation refreshes real ownership rather than guessing after removal");
                 dashboard.currentTab = 1;
                 setHelper({"check-upstream": {status: Object.assign({}, dashboard.state, {canApply: true})},
@@ -362,6 +369,7 @@ ShellRoot {
                     capture.restart();
                 } else complete();
             }
+            checking = false;
         }
     }
     Timer {
@@ -383,9 +391,11 @@ ShellRoot {
         })
     }
     Timer {
-        interval: 15000
+        // Leave time for diagnostics before the build's 30-second process timeout.
+        interval: 25000
         running: true
-        onTriggered: check(false, "UI test timed out")
+        onTriggered: check(false, "UI test timed out: edit=" + editStep + ", generation=" + generationStep
+            + ", cleanup=" + cleanupStep + ", checking=" + checking + ", detailsBusy=" + dashboard.detailsBusy)
     }
     function check(condition, message) {
         if (!condition) {
@@ -442,7 +452,11 @@ ShellRoot {
         interval: 50
         repeat: true
         onTriggered: {
-            if (dashboard.busy && !dashboard.generationDeletionDialogOpen) return;
+            if (checking || (dashboard.busy && !dashboard.generationDeletionDialogOpen)) return;
+            // Wait for result handling, not just the process's running flag.
+            if ([1, 2, 4, 5].includes(generationStep) && !dashboard.generationDeletionPreview) return;
+            if ([3, 6].includes(generationStep) && dashboard.generationDeletionRequest) return;
+            checking = true;
             const history = namedItems(dashboard.contentItem, "timelineSection")[0];
             if (generationStep === 0) {
                 dashboard.currentTab = 2;
@@ -525,6 +539,7 @@ ShellRoot {
                 cleanupChecks.start();
             }
             ++generationStep;
+            checking = false;
         }
     }
     function done() {
@@ -537,9 +552,11 @@ ShellRoot {
         interval: 50
         repeat: true
         onTriggered: {
+            if (checking) return;
+            checking = true;
             const storage = namedItems(dashboard.contentItem, "storagePanel")[0];
             const privacy = namedItems(dashboard.contentItem, "privacyPanel")[0];
-            if (storage.busy || privacy.busy) return;
+            if (storage.busy || privacy.busy) { checking = false; return; }
             if (cleanupStep === 0) {
                 check(storage.report === null && privacy.report === null && !storage.busy && !privacy.busy,
                     "Cleanup and Privacy never scan or delete on startup or tab navigation");
@@ -662,6 +679,7 @@ ShellRoot {
                 done();
             }
             ++cleanupStep;
+            checking = false;
         }
     }
     function checkSearchProgress() {

@@ -8,6 +8,17 @@ Rows and disk segments have native hover/press feedback and quick selection
 transitions that respect reduced motion. Unchanged scans preserve existing rows
 instead of resetting their interaction state.
 
+The layout adapts down to 360x320 logical pixels. Narrow windows stack filesystem,
+size and mount details below each partition. Actions wrap, and the disk content
+scrolls while window controls and safety messages stay visible.
+
+Tiny regions on valid GPT disks are enlarged so they remain visible and selectable.
+The map says when its scale is adjusted. Labels and tooltips keep the actual sizes.
+Darker shading shows used space reported by mounted filesystems, including those
+inside an already unlocked LUKS container. Locked, unmounted or unreadable usage
+stays unknown, never empty. Filesystem usage is display-only and does not change
+which disk operations are allowed. The app does not unlock encrypted volumes.
+
 ```sh
 nix run path:.#dux-disks
 ```
@@ -54,8 +65,8 @@ nix build path:.#dux-disks --no-link -L
 ```
 
 The package runs backend safety tests, private D-Bus contract tests and headless
-QML workflow checks at 1x and 1.5x scaling, including the minimum window size,
-pointer/keyboard interaction, selection animations and reduced motion.
+QML workflow checks at 1x and 1.5x scaling, including narrow, short and wide windows,
+live dialog resizing, pointer/keyboard interaction, selection animations and reduced motion.
 All mutation tests use fakes, never the host's disks.
 
 Without Nix, provide Quickshell, Python with PyGObject, UDisks2 and DCommon.

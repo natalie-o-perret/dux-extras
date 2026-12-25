@@ -126,6 +126,8 @@ stdenvNoCC.mkDerivation {
       grep -q DUX_NIX_TEST_PASS ui.log
       if grep -E 'TypeError:|ReferenceError:|Binding loop|Cannot assign|Unable to assign' ui.log; then exit 1; fi
     done
+    # Installed helpers leave timestamped bytecode when the checks import them.
+    rm -rf "$out/share/dux-nix/__pycache__"
   '';
   meta = {
     description = "Dux NixOS status and build preview";

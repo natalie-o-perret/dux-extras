@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import shutil
 import sys
 
 PREFIX = "org.freedesktop.UDisks2."
@@ -144,6 +145,7 @@ def inventory(objects):
                 "table": table.get("Type", "none"),
                 "reason": reason,
                 "blank": blank,
+                "layoutValid": valid_layout,
                 "rows": rows,
             }
         )
@@ -151,10 +153,50 @@ def inventory(objects):
     return {"ok": True, "token": token, "disks": disks}
 
 
+def filesystem_usage(objects, path):
+    interfaces = objects[path]
+    encrypted = props(interfaces, "Encrypted")
+    result = {"contentFilesystem": "", "usage": None, "usageStatus": "unmounted"}
+    if encrypted:
+        cleartext = encrypted.get("CleartextDevice", "/")
+        if cleartext == "/":
+            return {**result, "usageStatus": "locked"}
+        interfaces = objects.get(cleartext, {})
+        if props(interfaces, "Block").get("CryptoBackingDevice") != path:
+            return {**result, "usageStatus": "unavailable"}
+    result["contentFilesystem"] = props(interfaces, "Block").get("IdType", "")
+    if PREFIX + "Filesystem" not in interfaces:
+        return {**result, "usageStatus": "unavailable"}
+    mounts = props(interfaces, "Filesystem").get("MountPoints", [])
+    for mount in mounts:
+        result["usageStatus"] = "unavailable"
+        try:
+            usage = shutil.disk_usage(text(mount))
+        except OSError:
+            continue
+        if (
+            usage.total > 0
+            and 0 <= usage.used <= usage.total
+            and 0 <= usage.free <= usage.total - usage.used
+        ):
+            result.update(
+                usage={"total": usage.total, "used": usage.used, "free": usage.free},
+                usageStatus="available",
+            )
+            break
+    return result
+
+
 def perform(bus, request):
-    state = inventory(bus.objects())
+    objects = bus.objects()
+    state = inventory(objects)
     action = request.get("action")
     if action == "scan":
+        # Usage is display-only, never part of a destructive operation's precondition.
+        for disk in state["disks"]:
+            for row in disk["rows"]:
+                if not row["free"]:
+                    row.update(filesystem_usage(objects, row["id"]))
         return state
     if action not in ("create", "delete", "format", "initialise", "mount", "unmount"):
         raise ValueError("Unknown operation.")
